@@ -3,13 +3,11 @@ package com.example.ui
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.util.Log
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.SmsResult
 import com.example.data.SmsVerificationService
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +68,49 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val _authUiState = MutableStateFlow(AuthUiState())
     val authUiState: StateFlow<AuthUiState> = _authUiState.asStateFlow()
 
+    // Cold-start 3-second security trust screen (lives at ViewModel/process scope, never restarts on rotation)
+    private val _trustGateVisible = MutableStateFlow(true)
+    val trustGateVisible: StateFlow<Boolean> = _trustGateVisible.asStateFlow()
+
+    private val _trustRemainingSeconds = MutableStateFlow(3)
+    val trustRemainingSeconds: StateFlow<Int> = _trustRemainingSeconds.asStateFlow()
+
     private var countdownJob: Job? = null
+    private var trustTimerJob: Job? = null
+
+    init {
+        startTrustGateTimer()
+    }
+
+    private fun startTrustGateTimer() {
+        if (!_trustGateVisible.value || trustTimerJob != null) return
+        val deadlineElapsedMs = SystemClock.elapsedRealtime() + 3_000L
+        trustTimerJob = viewModelScope.launch {
+            while (true) {
+                val remainingMs = deadlineElapsedMs - SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) {
+                    _trustRemainingSeconds.value = 0
+                    _trustGateVisible.value = false
+                    break
+                }
+                _trustRemainingSeconds.value = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 3)
+                delay(minOf(200L, remainingMs))
+            }
+        }
+    }
+
+    fun skipTrustGate() {
+        trustTimerJob?.cancel()
+        trustTimerJob = null
+        _trustRemainingSeconds.value = 0
+        _trustGateVisible.value = false
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        countdownJob?.cancel()
+        trustTimerJob?.cancel()
+    }
 
     fun sendOtp(phoneNumber: String, activity: Activity?) {
         val cleanNumber = phoneNumber.filter { it.isDigit() }
@@ -204,38 +244,17 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit()
             .putBoolean("is_logged_in", true)
             .putString("user_phone", phone)
-            .putString("login_method", "Mobile OTP (Firebase)")
+            .putString("login_method", "Mobile OTP")
             .apply()
 
         _userProfile.value = _userProfile.value.copy(
             isLoggedIn = true,
             phone = phone,
-            loginMethod = "Mobile OTP (Firebase)"
-        )
-    }
-
-    fun loginWithGoogle(email: String, name: String) {
-        prefs.edit()
-            .putBoolean("is_logged_in", true)
-            .putString("user_email", email)
-            .putString("user_name", name)
-            .putString("login_method", "Google")
-            .apply()
-
-        _userProfile.value = _userProfile.value.copy(
-            isLoggedIn = true,
-            email = email,
-            name = name,
-            loginMethod = "Google"
+            loginMethod = "Mobile OTP"
         )
     }
 
     fun logout() {
-        try {
-            if (FirebaseApp.getApps(getApplication()).isNotEmpty()) {
-                FirebaseAuth.getInstance().signOut()
-            }
-        } catch (_: Exception) {}
         prefs.edit().putBoolean("is_logged_in", false).apply()
         _userProfile.value = _userProfile.value.copy(isLoggedIn = false)
         _authUiState.value = AuthUiState()
@@ -354,9 +373,35 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var suppressNextAutoLock = false
+    private var lastBackgroundedAtMillis = 0L
 
     fun suppressAutoLockOnce() {
         suppressNextAutoLock = true
+    }
+
+    fun onAppBackgrounded(nowMillis: Long = System.currentTimeMillis()) {
+        if (suppressNextAutoLock) {
+            suppressNextAutoLock = false
+            lastBackgroundedAtMillis = 0L
+            return
+        }
+        val timeoutSec = com.example.security.SecurityVault.autoLockTimeoutSecondsFlow.value
+        if (timeoutSec <= 0L) {
+            lockApp()
+        } else {
+            lastBackgroundedAtMillis = nowMillis
+        }
+    }
+
+    fun onAppForegrounded(nowMillis: Long = System.currentTimeMillis()) {
+        val timeoutSec = com.example.security.SecurityVault.autoLockTimeoutSecondsFlow.value
+        if (timeoutSec > 0L && lastBackgroundedAtMillis > 0L) {
+            val elapsed = nowMillis - lastBackgroundedAtMillis
+            if (elapsed >= timeoutSec * 1000L) {
+                lockApp()
+            }
+        }
+        lastBackgroundedAtMillis = 0L
     }
 
     fun lockApp() {

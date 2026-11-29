@@ -1,9 +1,7 @@
 package com.example.ui.dialogs
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -31,11 +30,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.request.ImageRequest
 import com.example.domain.pdf.PdfPreviewItem
 import com.example.domain.pdf.PreviewTransaction
 import com.example.ui.theme.*
 import com.example.utils.LocalAppStrings
 import com.example.utils.PdfFormatType
+import java.io.File
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -311,7 +312,7 @@ fun PdfImportPreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Customer Editable Header Section
-                    item {
+                    item(key = "preview_customer_header", contentType = "customer_header") {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = c.cardElevated),
                             shape = RoundedCornerShape(14.dp),
@@ -382,7 +383,7 @@ fun PdfImportPreviewDialog(
                     }
 
                     // Transaction List Header
-                    item {
+                    item(key = "preview_tx_list_header", contentType = "tx_list_header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -429,7 +430,7 @@ fun PdfImportPreviewDialog(
                     }
 
                         if (currentItem.transactions.isEmpty()) {
-                            item {
+                            item(key = "preview_tx_empty", contentType = "tx_empty") {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = c.amberTint),
                                     shape = RoundedCornerShape(12.dp),
@@ -465,7 +466,11 @@ fun PdfImportPreviewDialog(
                         }
 
                         // Transaction Rows
-                        itemsIndexed(currentItem.transactions, key = { _, tx -> tx.id }) { _, tx ->
+                        itemsIndexed(
+                            items = currentItem.transactions,
+                            key = { _, tx -> tx.id },
+                            contentType = { _, _ -> "preview_tx" }
+                        ) { _, tx ->
                             PreviewTransactionRow(
                                 tx = tx,
                                 onAmountChanged = { newAmt -> onAmountChanged(selectedFileIndex, tx.id, newAmt) },
@@ -695,14 +700,24 @@ fun PreviewTransactionRow(
 
             if (tx.attachmentPath.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
-                val paths = tx.attachmentPath.split(Regex("[|,]")).map { it.trim() }.filter { it.isNotBlank() }
+                val context = LocalContext.current
+                val paths = remember(tx.attachmentPath) {
+                    tx.attachmentPath.split(Regex("[|,]")).map { it.trim() }.filter { it.isNotBlank() }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     paths.take(4).forEach { imgPath ->
+                        val thumbModel = remember(imgPath) {
+                            ImageRequest.Builder(context)
+                                .data(if (imgPath.startsWith("/")) File(imgPath) else imgPath)
+                                .size(160)
+                                .crossfade(true)
+                                .build()
+                        }
                         coil.compose.AsyncImage(
-                            model = imgPath,
+                            model = thumbModel,
                             contentDescription = "Attachment",
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                             modifier = Modifier

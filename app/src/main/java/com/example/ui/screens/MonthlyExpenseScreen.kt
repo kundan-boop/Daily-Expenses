@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -35,13 +34,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
 import com.example.data.MonthlyExpenseEntity
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.theme.*
-import com.example.utils.ImageUtils
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
-import java.text.SimpleDateFormat
-import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -51,63 +52,42 @@ fun MonthlyExpenseScreen(
 ) {
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
-    val allExpenses by viewModel.allExpenses.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var expenseToEdit by remember { mutableStateOf<MonthlyExpenseEntity?>(null) }
     var expenseToDelete by remember { mutableStateOf<MonthlyExpenseEntity?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
-    var selectedMonth by remember { mutableStateOf("2026-07") } // YYYY-MM
+    var selectedMonth by remember { mutableStateOf(LedgerDateFormatter.formatCurrentMonthYearKey()) } // YYYY-MM
     var showMonthYearPickerDialog by remember { mutableStateOf(false) }
 
-    val currentMonthExpenses = allExpenses.filter { it.monthYear == selectedMonth }
-    val totalMonthExpense = currentMonthExpenses.sumOf { it.amount }
+    LaunchedEffect(selectedMonth) {
+        viewModel.setMonthlyExpenseMonth(selectedMonth)
+    }
+
+    val pagedExpenses = viewModel.monthlyExpensesPagedFlow.collectAsLazyPagingItems()
+    val monthTotals by viewModel.monthlyExpenseTotalsFlow.collectAsStateWithLifecycle()
+    val totalMonthExpense = monthTotals.totalAmount
+    val readableMonthTitle = remember(selectedMonth) {
+        LedgerDateFormatter.formatReadableMonthYear(selectedMonth)
+    }
 
     val expenseListState = rememberLazyListState()
-    val topExpenseId = remember(currentMonthExpenses) { currentMonthExpenses.firstOrNull()?.id }
-    LaunchedEffect(topExpenseId, currentMonthExpenses.size) {
-        if (currentMonthExpenses.isNotEmpty()) {
+    val topExpenseId by remember {
+        derivedStateOf {
+            if (pagedExpenses.itemCount > 0) pagedExpenses.peek(0)?.id else null
+        }
+    }
+    var lastTopExpenseId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(topExpenseId) {
+        if (topExpenseId != null &&
+            lastTopExpenseId != null &&
+            topExpenseId != lastTopExpenseId &&
+            !expenseListState.isScrollInProgress
+        ) {
             expenseListState.animateScrollToItem(0)
         }
-    }
-
-    // Helper to format YYYY-MM to readable "July 2026"
-    fun formatMonthYear(yearMonth: String): String {
-        return try {
-            val sdfInput = SimpleDateFormat("yyyy-MM", Locale.getDefault())
-            val sdfOutput = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-            val date = sdfInput.parse(yearMonth)
-            if (date != null) sdfOutput.format(date) else yearMonth
-        } catch (e: Exception) {
-            yearMonth
-        }
-    }
-
-    // Helper to add/subtract months
-    fun changeMonth(current: String, delta: Int): String {
-        return try {
-            val sdfInput = SimpleDateFormat("yyyy-MM", Locale.getDefault())
-            val cal = Calendar.getInstance()
-            cal.time = sdfInput.parse(current) ?: Date()
-            cal.add(Calendar.MONTH, delta)
-            sdfInput.format(cal.time)
-        } catch (e: Exception) {
-            current
-        }
-    }
-
-    // Predefined list of recent months for dropdown
-    val monthList = remember {
-        val sdf = SimpleDateFormat("yyyy-MM", Locale.getDefault())
-        val cal = Calendar.getInstance()
-        cal.set(2026, Calendar.JULY, 1) // Start at current app date July 2026
-        val list = mutableListOf<String>()
-        for (i in 0..24) {
-            list.add(sdf.format(cal.time))
-            cal.add(Calendar.MONTH, -1)
-        }
-        list
+        lastTopExpenseId = topExpenseId
     }
 
     Scaffold(
@@ -191,7 +171,7 @@ fun MonthlyExpenseScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             IconButton(
-                                onClick = { selectedMonth = changeMonth(selectedMonth, -1) },
+                                onClick = { selectedMonth = LedgerDateFormatter.stepMonthYear(selectedMonth, -1) },
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(Icons.Default.ChevronLeft, contentDescription = "Previous Month", tint = Color.White)
@@ -217,7 +197,7 @@ fun MonthlyExpenseScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = formatMonthYear(selectedMonth),
+                                            text = readableMonthTitle,
                                             color = Color.White,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold
@@ -234,7 +214,7 @@ fun MonthlyExpenseScreen(
                             }
 
                             IconButton(
-                                onClick = { selectedMonth = changeMonth(selectedMonth, 1) },
+                                onClick = { selectedMonth = LedgerDateFormatter.stepMonthYear(selectedMonth, 1) },
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(Icons.Default.ChevronRight, contentDescription = "Next Month", tint = Color.White)
@@ -286,7 +266,7 @@ fun MonthlyExpenseScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Expense Records (${formatMonthYear(selectedMonth)})",
+                text = "Expense Records ($readableMonthTitle)",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = c.textPrimary,
@@ -295,7 +275,15 @@ fun MonthlyExpenseScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            if (currentMonthExpenses.isEmpty()) {
+            val refreshState = pagedExpenses.loadState.refresh
+            if (refreshState is LoadState.Loading && pagedExpenses.itemCount == 0) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = c.greenPrimary)
+                }
+            } else if (pagedExpenses.itemCount == 0) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -311,7 +299,7 @@ fun MonthlyExpenseScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "${s.noExpensesMonth} (${formatMonthYear(selectedMonth)})",
+                            text = "${s.noExpensesMonth} ($readableMonthTitle)",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = c.textSecondary
@@ -330,7 +318,13 @@ fun MonthlyExpenseScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(currentMonthExpenses, key = { it.id }) { expense ->
+                    items(
+                        count = pagedExpenses.itemCount,
+                        key = pagedExpenses.itemKey { it.id },
+                        contentType = pagedExpenses.itemContentType { "expense_row" }
+                    ) { index ->
+                        val expense = pagedExpenses[index]
+                        if (expense != null) {
                         Card(
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = c.card),
@@ -447,6 +441,23 @@ fun MonthlyExpenseScreen(
                                 }
                             }
                         }
+                        }
+                    }
+                    if (pagedExpenses.loadState.append is LoadState.Loading) {
+                        item(key = "expense_append_loading", contentType = "loading_indicator") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = c.greenPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -454,7 +465,6 @@ fun MonthlyExpenseScreen(
     }
 
     if (showAddDialog) {
-        val dialogContext = LocalContext.current
         val currentEdit = expenseToEdit
         var title by remember(currentEdit) { mutableStateOf(currentEdit?.title ?: "") }
         var amountText by remember(currentEdit) {
@@ -671,39 +681,19 @@ fun MonthlyExpenseScreen(
                         attemptedSave = true
                         val amount = amountText.toDoubleOrNull() ?: 0.0
                         if (title.isNotBlank() && amount > 0) {
-                            val currentAttachment = attachmentUri
-                            val savedAttachmentPath = if (currentAttachment?.startsWith("content://") == true) {
-                                ImageUtils.compressAndSaveImage(
-                                    context = dialogContext,
-                                    source = currentAttachment,
-                                    subDirName = "attachments",
-                                    maxDimension = 1600,
-                                    quality = 80
-                                ) ?: currentAttachment
-                            } else currentAttachment
-
-                            if (currentEdit == null) {
-                                viewModel.addExpense(
-                                    monthYear = selectedMonth,
-                                    title = title,
-                                    category = if (category.isBlank()) "General" else category,
-                                    amount = amount,
-                                    notes = notes,
-                                    attachmentPath = savedAttachmentPath
-                                )
-                            } else {
-                                viewModel.updateExpense(
-                                    currentEdit.copy(
-                                        title = title.trim(),
-                                        category = if (category.isBlank()) "General" else category.trim(),
-                                        amount = amount,
-                                        notes = notes.trim(),
-                                        attachmentPath = savedAttachmentPath
-                                    )
-                                )
-                            }
-                            showAddDialog = false
-                            expenseToEdit = null
+                            viewModel.saveMonthlyExpenseWithAttachment(
+                                monthYear = selectedMonth,
+                                title = title,
+                                category = if (category.isBlank()) "General" else category,
+                                amount = amount,
+                                notes = notes,
+                                rawAttachmentUri = attachmentUri,
+                                editingExpense = currentEdit,
+                                onSuccess = {
+                                    showAddDialog = false
+                                    expenseToEdit = null
+                                }
+                            )
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary)

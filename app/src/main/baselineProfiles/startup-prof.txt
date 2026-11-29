@@ -1,0 +1,40 @@
+# Baseline & Startup Profile for Daily Expense & Ledger
+# Pre-compiles hot app startup, Room v9 database, Paging 3, and main Compose UI paths
+# Ahead-Of-Time (AOT) during installation to eliminate JIT warmup jank.
+
+Lcom/example/MainApplication;
+Lcom/example/MainActivity;
+Lcom/example/data/AppDatabase;
+Lcom/example/data/AppDatabase_Impl;
+Lcom/example/data/DatabaseManager;
+Lcom/example/data/DailyExpenseRepository;
+Lcom/example/data/CustomerDao;
+Lcom/example/data/CustomerDao_Impl;
+Lcom/example/data/TransactionDao;
+Lcom/example/data/TransactionDao_Impl;
+Lcom/example/data/MonthlyExpenseDao;
+Lcom/example/data/MonthlyExpenseDao_Impl;
+Lcom/example/data/CategoryDao;
+Lcom/example/data/CategoryDao_Impl;
+Lcom/example/data/CustomerEntity;
+Lcom/example/data/TransactionEntity;
+Lcom/example/data/MonthlyExpenseEntity;
+Lcom/example/data/DashboardSummaryTuple;
+Lcom/example/data/CustomerSummaryRowTuple;
+Lcom/example/data/RecentTransactionJoinedTuple;
+Lcom/example/data/TransactionWithRunningTotalTuple;
+Lcom/example/data/CustomerDetailTotalsTuple;
+Lcom/example/ui/DailyExpenseViewModel;
+Lcom/example/ui/AuthViewModel;
+Lcom/example/ui/CustomerBalanceSummary;
+Lcom/example/ui/DashboardSummary;
+Lcom/example/ui/RecentTransactionEntry;
+Lcom/example/ui/screens/MainContainerKt;
+Lcom/example/ui/screens/security/StartupTrustScreenKt;
+Lcom/example/ui/screens/HomeDashboardScreenKt;
+Lcom/example/ui/screens/DashboardScreenKt;
+Lcom/example/ui/screens/CustomerDetailScreenKt;
+Lcom/example/utils/AppPreferencesManager;
+Lcom/example/utils/BackupManager;
+Lcom/example/utils/LedgerDateFormatter;
+Lcom/example/utils/LocalizationManager;

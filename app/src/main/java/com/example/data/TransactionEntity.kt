@@ -19,9 +19,13 @@ import androidx.room.PrimaryKey
     indices = [
         Index("customerId"),
         Index("dateTimestamp"),
+        Index(value = ["dateTimestamp", "id"]),
         Index("transactionType"),
         Index("paymentMode"),
+        Index("amount"),
         Index(value = ["customerId", "dateTimestamp"]),
+        Index(value = ["customerId", "dateTimestamp", "id", "transactionType", "amount"]),
+        Index(value = ["dateTimestamp", "transactionType", "amount", "customerId"]),
         Index("synced")
     ]
 )

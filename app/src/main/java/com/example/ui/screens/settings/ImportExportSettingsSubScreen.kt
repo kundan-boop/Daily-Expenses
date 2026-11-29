@@ -1,10 +1,10 @@
+// Do not change applicationId or signing.
 package com.example.ui.screens.settings
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,11 +25,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.security.SecurityVault
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.PdfImportProgressState
 import com.example.ui.dialogs.PdfImportPreviewDialog
+import com.example.ui.screens.security.SensitiveActionAuthDialog
 import com.example.ui.theme.*
+import com.example.utils.BackupManager
 import com.example.utils.LocalAppStrings
 import kotlinx.coroutines.launch
 
@@ -65,21 +68,27 @@ fun ImportExportSettingsSubScreen(
         ?: remember { mutableStateOf(emptyList()) })
 
     var showSampleDownloadChoiceDialog by remember { mutableStateOf(false) }
+    var preBackupSummary by remember { mutableStateOf<BackupManager.BackupLedgerSummary?>(null) }
+    var postRestoreSummary by remember { mutableStateOf<DailyExpenseViewModel.FullBackupRestoreSummary?>(null) }
+    var pendingExportEncrypted by remember { mutableStateOf(true) }
+    var showUnencryptedExportAuthGate by remember { mutableStateOf(false) }
+    val protectionConfigured by SecurityVault.protectionConfiguredFlow.collectAsStateWithLifecycle()
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         authViewModel.suppressAutoLockOnce()
         uri?.let { fileUri ->
-            coroutineScope.launch {
-                try {
-                    val jsonString = dailyExpenseViewModel?.exportAllDataJson() ?: ""
-                    context.contentResolver.openOutputStream(fileUri)?.use { output ->
-                        output.write(jsonString.toByteArray(Charsets.UTF_8))
-                    }
+            val vm = dailyExpenseViewModel
+            if (vm == null) {
+                Toast.makeText(context, "Backup service unavailable", Toast.LENGTH_SHORT).show()
+                return@let
+            }
+            vm.exportBackupToUri(fileUri, encrypt = pendingExportEncrypted && protectionConfigured) { summary ->
+                if (summary != null) {
                     Toast.makeText(context, "Full ledger & profile backup exported!", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Error saving backup file: ${e.message}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Backup export cancelled or failed.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -90,17 +99,13 @@ fun ImportExportSettingsSubScreen(
     ) { uri ->
         authViewModel.suppressAutoLockOnce()
         uri?.let { fileUri ->
-            try {
-                val jsonString = context.contentResolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
-                if (!jsonString.isNullOrBlank()) {
-                    dailyExpenseViewModel?.restoreFullBackupFromJson(jsonString, authViewModel) { summary ->
-                        showRestoreSummaryToast(context, summary)
-                    }
-                } else {
-                    Toast.makeText(context, "Selected backup file is empty!", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(context, "Error reading backup file: ${e.message}", Toast.LENGTH_SHORT).show()
+            val vm = dailyExpenseViewModel
+            if (vm == null) {
+                Toast.makeText(context, "Restore service unavailable", Toast.LENGTH_SHORT).show()
+                return@let
+            }
+            vm.restoreBackupFromUri(fileUri, authViewModel) { summary ->
+                postRestoreSummary = summary
             }
         }
     }
@@ -137,7 +142,7 @@ fun ImportExportSettingsSubScreen(
         subtitle = s.importExportSubtitle,
         onBack = onBack
     ) {
-        // Section 1: Local JSON Backup & Restore
+        // Section 1: Local JSON Export & Import
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = c.card),
@@ -149,7 +154,7 @@ fun ImportExportSettingsSubScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("LOCAL JSON BACKUP & RESTORE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.textSecondary, letterSpacing = 0.8.sp)
+                Text("MANUAL JSON EXPORT & IMPORT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.textSecondary, letterSpacing = 0.8.sp)
                 Text(
                     text = "Export or restore your full ledger (customers, transactions, attachments, monthly expenses & profile) as a local JSON file.",
                     fontSize = 12.sp,
@@ -163,8 +168,10 @@ fun ImportExportSettingsSubScreen(
                 ) {
                     Button(
                         onClick = {
-                            authViewModel.suppressAutoLockOnce()
-                            createBackupLauncher.launch("daily_expenses_backup_${System.currentTimeMillis()}.json")
+                            coroutineScope.launch {
+                                preBackupSummary = dailyExpenseViewModel?.getCurrentBackupSummary()
+                                    ?: BackupManager.BackupLedgerSummary()
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
                         shape = RoundedCornerShape(12.dp),
@@ -196,6 +203,24 @@ fun ImportExportSettingsSubScreen(
                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = c.greenPrimary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Import Local", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.greenPrimary, maxLines = 1)
+                    }
+                }
+
+                if (protectionConfigured) {
+                    TextButton(
+                        onClick = { showUnencryptedExportAuthGate = true },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("export_unencrypted_json_button")
+                    ) {
+                        Icon(Icons.Default.NoEncryption, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Export Unencrypted JSON (Requires Verification)",
+                            fontSize = 11.5.sp,
+                            color = c.textMuted,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -569,6 +594,47 @@ fun ImportExportSettingsSubScreen(
                     Text(s.close, color = c.textMuted)
                 }
             }
+        )
+    }
+
+    preBackupSummary?.let { summary ->
+        BackupPreSummaryDialog(
+            summary = summary,
+            title = if (protectionConfigured) "Export Backup (${s.encryptedBadge})" else "Backup Summary",
+            confirmLabel = if (protectionConfigured) "Export Encrypted" else "Create Backup",
+            onConfirm = {
+                preBackupSummary = null
+                pendingExportEncrypted = true
+                authViewModel.suppressAutoLockOnce()
+                createBackupLauncher.launch("daily_expenses_backup_${System.currentTimeMillis()}.json")
+            },
+            onDismiss = { preBackupSummary = null }
+        )
+    }
+
+    if (protectionConfigured && preBackupSummary != null) {
+        // Optional secondary link in card section handles unencrypted export via S6 gate below
+    }
+
+    if (showUnencryptedExportAuthGate) {
+        SensitiveActionAuthDialog(
+            actionTitle = "Export Unencrypted Backup?",
+            actionDescription = "Unencrypted backups can be read without your passphrase. Verify your identity to proceed with a plain JSON export.",
+            allowBiometricConvenience = true,
+            onVerified = {
+                showUnencryptedExportAuthGate = false
+                pendingExportEncrypted = false
+                authViewModel.suppressAutoLockOnce()
+                createBackupLauncher.launch("daily_expenses_plain_backup_${System.currentTimeMillis()}.json")
+            },
+            onDismiss = { showUnencryptedExportAuthGate = false }
+        )
+    }
+
+    postRestoreSummary?.let { summary ->
+        RestoreSummaryDialog(
+            summary = summary,
+            onDismiss = { postRestoreSummary = null }
         )
     }
 }

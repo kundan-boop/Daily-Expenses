@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,13 +29,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CustomerEntity
+import com.example.security.SecurityVault
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.RecentTransactionEntry
 import com.example.ui.theme.*
 import com.example.utils.LocalAppStrings
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
 import java.util.*
 
 private enum class RecentEntryFilter {
@@ -61,18 +56,19 @@ fun HomeDashboardScreen(
     onCustomerClick: (CustomerEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGoogleDriveSettings: () -> Unit = onOpenSettings,
-    onOpenFirebaseSettings: () -> Unit = onOpenSettings
+    onOpenMonthlyExpenses: () -> Unit = {}
 ) {
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
     val recentTransactions by viewModel.recentTransactions.collectAsStateWithLifecycle()
     val backupStatus by viewModel.backupStatus.collectAsStateWithLifecycle()
-    val firebaseBackupStatus by viewModel.firebaseBackupStatus.collectAsStateWithLifecycle()
     val showDashboardBackupAlert by viewModel.showDashboardBackupAlert.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val userProfile by authViewModel.userProfile.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val dashboardSearchQuery by viewModel.dashboardSearchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.dashboardGlobalSearchResults.collectAsStateWithLifecycle()
 
     var selectedEntryFilter by remember { mutableStateOf(RecentEntryFilter.ALL) }
     val filteredRecent = remember(recentTransactions, selectedEntryFilter) {
@@ -83,9 +79,31 @@ fun HomeDashboardScreen(
         }
     }
 
+    val isGlobalSearchActive = dashboardSearchQuery.isNotBlank() && searchResults.isActive
+    val searchCustomers = remember(searchResults, selectedEntryFilter) {
+        if (selectedEntryFilter == RecentEntryFilter.ALL) searchResults.customers else emptyList()
+    }
+    val searchTransactions = remember(searchResults, selectedEntryFilter) {
+        when (selectedEntryFilter) {
+            RecentEntryFilter.ALL -> searchResults.transactions
+            RecentEntryFilter.CREDIT -> searchResults.transactions.filter { it.transaction.transactionType == "I_RECEIVED" }
+            RecentEntryFilter.DEBIT -> searchResults.transactions.filter { it.transaction.transactionType == "I_PAID" }
+        }
+    }
+    val searchExpenses = remember(searchResults, selectedEntryFilter) {
+        if (selectedEntryFilter != RecentEntryFilter.CREDIT) searchResults.expenses else emptyList()
+    }
+
     val overallNetBalance = dashboardSummary.totalYouWillReceive - dashboardSummary.totalYouNeedToPay
 
     val showCloudBanner = showDashboardBackupAlert
+    val isDbEmptyOnStartup by viewModel.isDbEmptyOnStartup.collectAsStateWithLifecycle()
+    val protectionConfigured by SecurityVault.protectionConfiguredFlow.collectAsStateWithLifecycle()
+    val googleAccount by SecurityVault.googleAccountFlow.collectAsStateWithLifecycle()
+    val securityBannerDismissed by SecurityVault.securityBannerDismissedFlow.collectAsStateWithLifecycle()
+    val showSecureDataBanner = isDbEmptyOnStartup == false &&
+        (!protectionConfigured || !googleAccount.signedIn) &&
+        !securityBannerDismissed
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -209,28 +227,82 @@ fun HomeDashboardScreen(
                         .fillMaxSize()
                         .navigationBarsPadding()
                 ) {
-                    // Cloud Backup Banner (Drive & Firebase shown separately)
-                    item(key = "drive_backup_banner") {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showCloudBanner,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
+                    // Google Drive Backup Alert Banner (hidden automatically when Drive is connected, backed up, and 0 pending)
+                    if (showCloudBanner) {
+                        item(key = "drive_backup_banner", contentType = "drive_backup_banner") {
                             BackupStatusWidget(
                                 backupStatus = backupStatus,
-                                firebaseBackupStatus = firebaseBackupStatus,
                                 pendingSyncCount = pendingSyncCount,
                                 onSyncNow = { viewModel.triggerDriveAutoBackupNow() },
-                                onSyncFirebaseNow = { viewModel.syncFirebaseBackupNow() },
                                 onOpenSettings = onOpenGoogleDriveSettings,
-                                onOpenFirebaseSettings = onOpenFirebaseSettings,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
 
+                    // S1: Dismissible recommendation card for existing users without cloud/encryption protection
+                    if (showSecureDataBanner) {
+                        item(key = "secure_data_recommendation_banner", contentType = "secure_data_recommendation_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = c.amberTint,
+                                border = BorderStroke(1.dp, c.amberBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenGoogleDriveSettings() }
+                                    .testTag("dashboard_security_recommendation_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.VerifiedUser,
+                                        contentDescription = s.securityBannerTitle,
+                                        tint = c.amberAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = s.securityBannerTitle,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = s.securityBannerBody,
+                                            fontSize = 10.5.sp,
+                                            color = c.textSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.dismissSecurityBanner() },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("dismiss_security_banner_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Dismiss",
+                                            tint = c.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 1. Current Balance Hero Card
-                    item(key = "balance_hero_card") {
+                    item(key = "balance_hero_card", contentType = "balance_hero_card") {
                         val formatCurrency = { amount: Double ->
                             val absVal = kotlin.math.abs(amount)
                             val formatted = if (absVal % 1.0 == 0.0) {
@@ -351,7 +423,7 @@ fun HomeDashboardScreen(
                     }
 
                     // 2. Quick Action Buttons for Adding Transactions & Customers
-                    item(key = "quick_actions_section") {
+                    item(key = "quick_actions_section", contentType = "quick_actions_section") {
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = c.card),
@@ -492,7 +564,7 @@ fun HomeDashboardScreen(
                     }
 
                     // 3. Recent Credit / Debit Entries Header + Filter Pills
-                    item(key = "recent_entries_header") {
+                    item(key = "recent_entries_header", contentType = "recent_entries_header") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -531,6 +603,12 @@ fun HomeDashboardScreen(
                                 }
                             }
 
+                            DashboardGlobalSearchBar(
+                                query = dashboardSearchQuery,
+                                onQueryChange = { viewModel.setDashboardSearchQuery(it) },
+                                onClear = { viewModel.clearDashboardSearchQuery() }
+                            )
+
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -544,7 +622,16 @@ fun HomeDashboardScreen(
                                     }
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { selectedEntryFilter = filter },
+                                        onClick = {
+                                            selectedEntryFilter = filter
+                                            viewModel.setRecentEntryTypeFilter(
+                                                when (filter) {
+                                                    RecentEntryFilter.ALL -> null
+                                                    RecentEntryFilter.CREDIT -> "I_RECEIVED"
+                                                    RecentEntryFilter.DEBIT -> "I_PAID"
+                                                }
+                                            )
+                                        },
                                         label = {
                                             Text(
                                                 text = filterLabel,
@@ -564,9 +651,75 @@ fun HomeDashboardScreen(
                         }
                     }
 
-                    // Empty state or Recent Transactions List
-                    if (filteredRecent.isEmpty()) {
-                        item(key = "empty_recent_entries") {
+                    if (isGlobalSearchActive) {
+                        val hasAnyResult = searchCustomers.isNotEmpty() ||
+                            searchTransactions.isNotEmpty() ||
+                            searchExpenses.isNotEmpty()
+
+                        if (!hasAnyResult) {
+                            item(key = "global_search_empty", contentType = "global_search_empty") {
+                                GlobalSearchEmptyCard()
+                            }
+                        } else {
+                            if (searchCustomers.isNotEmpty()) {
+                                item(key = "global_search_customers_header", contentType = "search_section_header") {
+                                    GlobalSearchSectionHeader(
+                                        title = s.matchingCustomersLabel,
+                                        count = searchCustomers.size
+                                    )
+                                }
+                                items(
+                                    items = searchCustomers,
+                                    key = { "search_customer_${it.customer.id}" },
+                                    contentType = { "search_customer" }
+                                ) { summary ->
+                                    GlobalSearchCustomerCard(
+                                        summary = summary,
+                                        onClick = { onCustomerClick(summary.customer) }
+                                    )
+                                }
+                            }
+
+                            if (searchTransactions.isNotEmpty()) {
+                                item(key = "global_search_transactions_header", contentType = "search_section_header") {
+                                    GlobalSearchSectionHeader(
+                                        title = s.matchingTransactionsLabel,
+                                        count = searchTransactions.size
+                                    )
+                                }
+                                items(
+                                    items = searchTransactions,
+                                    key = { "search_tx_${it.transaction.id}" },
+                                    contentType = { "recent_entry" }
+                                ) { entry ->
+                                    RecentEntryCard(
+                                        entry = entry,
+                                        onClick = { onCustomerClick(entry.customer) }
+                                    )
+                                }
+                            }
+
+                            if (searchExpenses.isNotEmpty()) {
+                                item(key = "global_search_expenses_header", contentType = "search_section_header") {
+                                    GlobalSearchSectionHeader(
+                                        title = s.matchingExpensesLabel,
+                                        count = searchExpenses.size
+                                    )
+                                }
+                                items(
+                                    items = searchExpenses,
+                                    key = { "search_expense_${it.id}" },
+                                    contentType = { "search_expense" }
+                                ) { expense ->
+                                    GlobalSearchExpenseCard(
+                                        expense = expense,
+                                        onClick = onOpenMonthlyExpenses
+                                    )
+                                }
+                            }
+                        }
+                    } else if (filteredRecent.isEmpty()) {
+                        item(key = "empty_recent_entries", contentType = "empty_recent_entries") {
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = c.card),
@@ -604,7 +757,8 @@ fun HomeDashboardScreen(
                     } else {
                         items(
                             items = filteredRecent,
-                            key = { "recent_tx_${it.transaction.id}" }
+                            key = { "recent_tx_${it.transaction.id}" },
+                            contentType = { "recent_entry" }
                         ) { entry ->
                             RecentEntryCard(
                                 entry = entry,
@@ -657,10 +811,12 @@ private fun RecentEntryCard(
     val s = LocalAppStrings.current
     val tx = entry.transaction
     val isPaid = tx.transactionType == "I_PAID"
-    val formattedAmount = if (tx.amount % 1.0 == 0.0) {
-        String.format(Locale.US, "₹%,.0f", tx.amount)
-    } else {
-        String.format(Locale.US, "₹%,.2f", tx.amount)
+    val formattedAmount = remember(tx.amount) {
+        if (tx.amount % 1.0 == 0.0) {
+            String.format(Locale.US, "₹%,.0f", tx.amount)
+        } else {
+            String.format(Locale.US, "₹%,.2f", tx.amount)
+        }
     }
 
     Card(
@@ -705,12 +861,14 @@ private fun RecentEntryCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val desc = buildString {
-                    if (tx.comment.isNotBlank()) {
-                        append(tx.comment)
-                        append(" • ")
+                val desc = remember(tx.comment, tx.dateTimestamp) {
+                    buildString {
+                        if (tx.comment.isNotBlank()) {
+                            append(tx.comment)
+                            append(" • ")
+                        }
+                        append(com.example.utils.LedgerDateFormatter.formatDateTimeWithYear(tx.dateTimestamp))
                     }
-                    append(com.example.utils.LedgerDateFormatter.formatDateTimeWithYear(tx.dateTimestamp))
                 }
                 Text(
                     text = desc,

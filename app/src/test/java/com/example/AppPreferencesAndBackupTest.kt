@@ -47,12 +47,12 @@ class AppPreferencesAndBackupTest {
     }
 
     @Test
-    fun preferencesManager_persistsThemeLanguageAlertsAndAutoBackupToggles() {
+    fun preferencesManager_persistsThemeLanguageAlertsAndAutoSmsToggles() {
         AppPreferencesManager.setThemeMode(app, ThemeMode.DARK)
         AppPreferencesManager.setLanguage(app, "Gujarati")
         AppPreferencesManager.setNotificationsEnabled(app, false)
         AppPreferencesManager.setDriveAutoBackupEnabled(app, false)
-        AppPreferencesManager.setFirebaseAutoBackupEnabled(app, false)
+        AppPreferencesManager.setAutoDueSmsEnabled(app, true)
 
         AppPreferencesManager.init(app)
 
@@ -60,23 +60,21 @@ class AppPreferencesAndBackupTest {
         assertEquals("Gujarati", AppPreferencesManager.languageFlow.value)
         assertFalse(AppPreferencesManager.notificationsEnabledFlow.value)
         assertFalse(AppPreferencesManager.isDriveAutoBackupEnabled(app))
-        assertFalse(AppPreferencesManager.isFirebaseAutoBackupEnabled(app))
+        assertTrue(AppPreferencesManager.isAutoDueSmsEnabled(app))
+        assertTrue(AppPreferencesManager.autoDueSmsEnabledFlow.value)
     }
 
     @Test
-    fun isolatedBackupStatuses_doNotMixBetweenDriveAndFirebase() {
-        AppPreferencesManager.updateFirebaseStatus(
-            context = app,
-            state = BackupState.SUCCESS,
-            timestamp = 1_700_000_000_000L,
-            userEmail = "owner@example.com",
-            snapshotCount = 3
-        )
-        BackupManager.refreshBackupStatus(app)
+    fun dueSmsDeduplication_tracksPerCustomerSentDatePerDay() {
+        val dayOne = 1_795_000_000_000L
+        val dayTwo = dayOne + 86_400_000L
 
-        assertEquals(BackupState.SUCCESS, AppPreferencesManager.firebaseBackupStatusFlow.value.state)
-        assertEquals(3, AppPreferencesManager.firebaseBackupStatusFlow.value.snapshotCount)
-        assertEquals(BackupState.NOT_CONFIGURED, BackupManager.backupStatusFlow.value.state)
+        assertFalse(AppPreferencesManager.wasDueSmsSentToday(app, customerId = 101L, nowMillis = dayOne))
+        AppPreferencesManager.markDueSmsSentToday(app, customerId = 101L, nowMillis = dayOne)
+
+        assertTrue(AppPreferencesManager.wasDueSmsSentToday(app, customerId = 101L, nowMillis = dayOne))
+        assertFalse(AppPreferencesManager.wasDueSmsSentToday(app, customerId = 202L, nowMillis = dayOne))
+        assertFalse(AppPreferencesManager.wasDueSmsSentToday(app, customerId = 101L, nowMillis = dayTwo))
     }
 
     @Test

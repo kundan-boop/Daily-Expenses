@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.app.DatePickerDialog
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -39,11 +39,12 @@ import androidx.core.view.WindowInsetsCompat
 import com.example.data.TransactionEntity
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.theme.*
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
+import java.io.File
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -93,7 +94,6 @@ fun AddTransactionSheet(
     var isSaving by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val isAmountError = attemptedSave && (amountText.toDoubleOrNull() == null || amountText.toDoubleOrNull()!! <= 0)
-    val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     // Multiple Gallery Photo Picker Launcher
     val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
@@ -326,7 +326,7 @@ fun AddTransactionSheet(
                 ) {
                     Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.blueAccent)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(sdf.format(Date(selectedDateMillis)), fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.Bold)
+                    Text(LedgerDateFormatter.formatDateWithYear(selectedDateMillis), fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.Bold)
                 }
 
                 // Payment Mode Selector (Default "None")
@@ -412,7 +412,18 @@ fun AddTransactionSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(vertical = 4.dp)
                     ) {
-                        items(attachmentUris) { uriStr ->
+                        items(
+                            items = attachmentUris,
+                            key = { it },
+                            contentType = { "attachment_thumb" }
+                        ) { uriStr ->
+                            val thumbModel = remember(uriStr) {
+                                ImageRequest.Builder(context)
+                                    .data(if (uriStr.startsWith("/")) File(uriStr) else uriStr)
+                                    .size(160)
+                                    .crossfade(true)
+                                    .build()
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(70.dp)
@@ -420,7 +431,7 @@ fun AddTransactionSheet(
                                     .background(c.cardElevated)
                             ) {
                                 AsyncImage(
-                                    model = uriStr,
+                                    model = thumbModel,
                                     contentDescription = "Attachment",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

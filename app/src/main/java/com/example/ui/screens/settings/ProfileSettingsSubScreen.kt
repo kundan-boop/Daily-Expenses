@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.ui.AuthViewModel
 import com.example.ui.theme.*
 import com.example.utils.ImageUtils
@@ -127,8 +128,15 @@ fun ProfileSettingsSubScreen(
                 ) {
                     if (!userProfile.profileImageUri.isNullOrBlank()) {
                         val imgUri = userProfile.profileImageUri!!
+                        val avatarModel = remember(imgUri) {
+                            ImageRequest.Builder(context)
+                                .data(if (imgUri.startsWith("/")) File(imgUri) else imgUri)
+                                .size(256)
+                                .crossfade(true)
+                                .build()
+                        }
                         AsyncImage(
-                            model = if (imgUri.startsWith("/")) File(imgUri) else imgUri,
+                            model = avatarModel,
                             contentDescription = "Profile Photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

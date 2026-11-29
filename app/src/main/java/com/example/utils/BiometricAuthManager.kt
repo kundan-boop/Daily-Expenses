@@ -9,13 +9,6 @@ import androidx.fragment.app.FragmentActivity
 
 object BiometricAuthManager {
 
-    fun isBiometricAvailable(context: Context): Boolean {
-        val biometricManager = BiometricManager.from(context)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or 
-                             BiometricManager.Authenticators.BIOMETRIC_WEAK
-        return biometricManager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
-    }
-
     fun isBiometricOrDeviceLockAvailable(context: Context): Boolean {
         val biometricManager = BiometricManager.from(context)
         val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

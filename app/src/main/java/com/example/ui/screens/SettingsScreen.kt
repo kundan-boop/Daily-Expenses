@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,11 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.screens.settings.*
@@ -32,7 +35,6 @@ import com.example.ui.theme.*
 import com.example.utils.AppPreferencesManager
 import com.example.utils.BackupState
 import com.example.utils.DriveBackupStatus
-import com.example.utils.FirebaseBackupStatus
 import com.example.utils.LocalAppStrings
 
 @Composable
@@ -43,6 +45,7 @@ fun SettingsScreen(
     onBackClick: (() -> Unit)? = null,
     onOpenMenu: (() -> Unit)? = null,
     onOpenCustomerDetail: ((Long) -> Unit)? = null,
+    onNavigateToScreen: ((Screen) -> Unit)? = null,
     initialRoute: SettingsRoute = SettingsRoute.Menu,
     openedDirectlyToSubRoute: Boolean = initialRoute != SettingsRoute.Menu,
     routeRequestId: Int = 0,
@@ -50,12 +53,10 @@ fun SettingsScreen(
 ) {
     var currentRoute by remember { mutableStateOf(initialRoute) }
     var enteredDirectly by remember { mutableStateOf(openedDirectlyToSubRoute) }
-    var internalParentRoute by remember { mutableStateOf<SettingsRoute?>(null) }
 
     LaunchedEffect(routeRequestId, initialRoute, openedDirectlyToSubRoute) {
         currentRoute = initialRoute
         enteredDirectly = openedDirectlyToSubRoute
-        internalParentRoute = null
         if (initialRoute != SettingsRoute.Menu) {
             onConsumedInitialRoute()
         }
@@ -66,11 +67,7 @@ fun SettingsScreen(
     }
 
     val handleBackNavigation: () -> Unit = {
-        val parent = internalParentRoute
-        if (parent != null) {
-            currentRoute = parent
-            internalParentRoute = null
-        } else if (currentRoute != SettingsRoute.Menu && !enteredDirectly) {
+        if (currentRoute != SettingsRoute.Menu && !enteredDirectly) {
             currentRoute = SettingsRoute.Menu
         } else {
             onBackClick?.invoke()
@@ -95,6 +92,7 @@ fun SettingsScreen(
 
         SettingsRoute.SecurityLock -> SecurityLockSettingsSubScreen(
             authViewModel = authViewModel,
+            dailyExpenseViewModel = dailyExpenseViewModel,
             onBack = handleBackNavigation
         )
 
@@ -117,17 +115,7 @@ fun SettingsScreen(
             onBack = handleBackNavigation
         )
 
-        SettingsRoute.FirebaseBackup -> FirebaseBackupSettingsSubScreen(
-            authViewModel = authViewModel,
-            dailyExpenseViewModel = dailyExpenseViewModel,
-            onNavigateToGoogleAccount = {
-                internalParentRoute = SettingsRoute.FirebaseBackup
-                currentRoute = SettingsRoute.GoogleAccount
-            },
-            onBack = handleBackNavigation
-        )
-
-        SettingsRoute.GoogleAccount -> GoogleAccountSettingsSubScreen(
+        SettingsRoute.LocalBackup -> LocalBackupSettingsSubScreen(
             authViewModel = authViewModel,
             dailyExpenseViewModel = dailyExpenseViewModel,
             onBack = handleBackNavigation
@@ -142,6 +130,27 @@ fun SettingsScreen(
         SettingsRoute.Share -> ShareSettingsSubScreen(
             authViewModel = authViewModel,
             onBack = handleBackNavigation
+        )
+
+        SettingsRoute.HelpFaq -> HelpFaqScreen(
+            onBack = handleBackNavigation
+        )
+
+        SettingsRoute.AppFeatures -> AppFeaturesScreen(
+            authViewModel = authViewModel,
+            dailyExpenseViewModel = dailyExpenseViewModel,
+            onBack = handleBackNavigation,
+            onOpenSettingsRoute = { target ->
+                enteredDirectly = false
+                currentRoute = target
+            },
+            onOpenTopLevelScreen = { screen ->
+                if (onNavigateToScreen != null) {
+                    onNavigateToScreen(screen)
+                } else {
+                    onBackClick?.invoke()
+                }
+            }
         )
 
         SettingsRoute.AboutPermissions -> AboutPermissionsSettingsSubScreen(
@@ -183,10 +192,8 @@ private fun SettingsHubMenu(
         ?: remember { mutableStateOf(null) })
     val driveStatus by (dailyExpenseViewModel?.backupStatus?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(DriveBackupStatus()) })
-    val firebaseStatus by (dailyExpenseViewModel?.firebaseBackupStatus?.collectAsStateWithLifecycle()
-        ?: remember { mutableStateOf(FirebaseBackupStatus()) })
-    val googleAccount by (dailyExpenseViewModel?.googleAccountInfo?.collectAsStateWithLifecycle()
-        ?: remember { mutableStateOf(null) })
+    val googleAccount by com.example.security.SecurityVault.googleAccountFlow.collectAsStateWithLifecycle()
+    val encryptionOn by com.example.security.SecurityVault.protectionConfiguredFlow.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -286,14 +293,14 @@ private fun SettingsHubMenu(
                 }
 
                 // Category 2: Security & Preferences (Strictly Separated Individual Menus)
-                val isProtected = userProfile.isBiometricLockEnabled || userProfile.isPinEnabled
+                val isProtected = userProfile.isBiometricLockEnabled || userProfile.isPinEnabled || encryptionOn
                 SettingsMenuCategory(title = s.securityPreferences) {
                     SettingsMenuItemRow(
                         icon = Icons.Default.Security,
                         iconBg = if (isProtected) c.greenTint else c.cardElevated,
                         iconTint = if (isProtected) c.greenPrimary else c.textSecondary,
                         title = s.securityLockTitle,
-                        subtitle = s.securityLockSubtitle,
+                        subtitle = if (encryptionOn) "${s.securityLockSubtitle} • ${s.encryptedBadge}" else s.securityLockSubtitle,
                         badgeText = if (isProtected) "ON" else "OFF",
                         badgeBg = if (isProtected) c.greenTint else c.cardElevated,
                         badgeColor = if (isProtected) c.greenPrimary else c.textSecondary,
@@ -342,17 +349,19 @@ private fun SettingsHubMenu(
                 }
 
                 // Category 3: Cloud, Backups & Data (Strictly Separated Individual Menus)
+                val isCloudConnected = driveFolderName != null || (googleAccount.signedIn && googleAccount.driveAuthorized)
                 val driveBadge = when {
-                    driveFolderName == null -> "NOT SET"
-                    driveStatus.state == BackupState.PENDING_OFFLINE -> "QUEUED"
+                    !isCloudConnected -> "NOT SET"
+                    driveStatus.state == BackupState.PENDING_OFFLINE -> "PENDING"
                     driveStatus.state == BackupState.FAILED -> "RETRY"
+                    encryptionOn -> s.encryptedBadge
                     else -> "ACTIVE"
                 }
-                val firebaseBadge = when {
-                    googleAccount == null -> "SIGN IN"
-                    firebaseStatus.state == BackupState.PENDING_OFFLINE -> "QUEUED"
-                    firebaseStatus.state == BackupState.FAILED -> "ERROR"
-                    else -> "${firebaseStatus.snapshotCount}/7"
+                val driveSubtitle = when {
+                    googleAccount.signedIn && googleAccount.driveAuthorized ->
+                        "Google: ${googleAccount.maskedEmail}" + (if (encryptionOn) " • Encrypted" else "")
+                    driveFolderName != null -> "DailyExpenseBackups • $driveFolderName"
+                    else -> s.googleDriveSubtitleEmpty
                 }
                 SettingsMenuCategory(title = s.cloudBackupsData) {
                     SettingsMenuItemRow(
@@ -360,38 +369,25 @@ private fun SettingsHubMenu(
                         iconBg = c.blueTint,
                         iconTint = c.blueAccent,
                         title = s.googleDriveTitle,
-                        subtitle = driveFolderName?.let { "DailyExpenseBackups • $it" } ?: s.googleDriveSubtitleEmpty,
+                        subtitle = driveSubtitle,
                         badgeText = driveBadge,
-                        badgeBg = if (driveFolderName != null) c.blueTint else c.cardElevated,
-                        badgeColor = if (driveFolderName != null) c.blueAccent else c.textSecondary,
+                        badgeBg = if (isCloudConnected) c.blueTint else c.cardElevated,
+                        badgeColor = if (isCloudConnected) c.blueAccent else c.textSecondary,
                         testTag = "settings_menu_google_drive",
                         onClick = { onNavigate(SettingsRoute.GoogleDrive) }
                     )
                     HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
                     SettingsMenuItemRow(
-                        icon = Icons.Default.CloudQueue,
+                        icon = Icons.Default.Backup,
                         iconBg = c.greenTint,
                         iconTint = c.greenPrimary,
-                        title = s.firebaseBackupTitle,
-                        subtitle = if (googleAccount != null) s.firebaseBackupSubtitleSignedIn else s.firebaseBackupSubtitleSignedOut,
-                        badgeText = firebaseBadge,
-                        badgeBg = if (googleAccount != null) c.greenTint else c.cardElevated,
-                        badgeColor = if (googleAccount != null) c.greenPrimary else c.textSecondary,
-                        testTag = "settings_menu_firebase_backup",
-                        onClick = { onNavigate(SettingsRoute.FirebaseBackup) }
-                    )
-                    HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
-                    SettingsMenuItemRow(
-                        icon = Icons.Default.AccountCircle,
-                        iconBg = c.indigoTint,
-                        iconTint = c.indigoAccent,
-                        title = s.googleAccountTitle,
-                        subtitle = googleAccount?.email ?: s.googleAccountSubtitleEmpty,
-                        badgeText = if (googleAccount != null) "CONNECTED" else null,
+                        title = s.localBackupTitle,
+                        subtitle = s.localBackupSubtitle,
+                        badgeText = "7-DAY",
                         badgeBg = c.greenTint,
                         badgeColor = c.greenPrimary,
-                        testTag = "settings_menu_google_account",
-                        onClick = { onNavigate(SettingsRoute.GoogleAccount) }
+                        testTag = "settings_menu_local_backup",
+                        onClick = { onNavigate(SettingsRoute.LocalBackup) }
                     )
                     HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
                     SettingsMenuItemRow(
@@ -415,6 +411,26 @@ private fun SettingsHubMenu(
                         subtitle = s.shareAppSubtitle,
                         testTag = "settings_menu_share",
                         onClick = { onNavigate(SettingsRoute.Share) }
+                    )
+                    HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
+                    SettingsMenuItemRow(
+                        icon = Icons.AutoMirrored.Filled.HelpOutline,
+                        iconBg = c.blueTint,
+                        iconTint = c.blueAccent,
+                        title = stringResource(R.string.settings_help_faq_title),
+                        subtitle = stringResource(R.string.settings_help_faq_subtitle),
+                        testTag = "settings_menu_help_faq",
+                        onClick = { onNavigate(SettingsRoute.HelpFaq) }
+                    )
+                    HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
+                    SettingsMenuItemRow(
+                        icon = Icons.Default.AutoAwesome,
+                        iconBg = c.indigoTint,
+                        iconTint = c.indigoAccent,
+                        title = stringResource(R.string.settings_app_features_title),
+                        subtitle = stringResource(R.string.settings_app_features_subtitle),
+                        testTag = "settings_menu_app_features",
+                        onClick = { onNavigate(SettingsRoute.AppFeatures) }
                     )
                     HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 56.dp))
                     SettingsMenuItemRow(

@@ -56,7 +56,8 @@ class BackupManagerTest {
         BackupManager.performDailyBackup(context, """{"trigger":true}""")
 
         val remainingFiles = backupDir.listFiles { _, name -> name.startsWith("backup_") && name.endsWith(".json") } ?: emptyArray()
-        assertEquals("Backups should retain up to MAX_LOCAL_BACKUP_COPIES (4) copies", BackupManager.MAX_LOCAL_BACKUP_COPIES, remainingFiles.size)
+        assertEquals("Backups should retain up to MAX_LOCAL_BACKUP_COPIES (7) copies", BackupManager.MAX_LOCAL_BACKUP_COPIES, remainingFiles.size)
+        assertEquals(7, BackupManager.MAX_LOCAL_BACKUP_COPIES)
     }
 
     @Test
@@ -120,10 +121,11 @@ class BackupManagerTest {
 
     @Test
     fun testShouldShowBackupAlert_andPendingMutationsAndLastLocalTime() {
-        assertTrue(BackupManager.shouldShowBackupAlert(googleConnected = false, firebaseConnected = true, pendingCount = 0))
-        assertTrue(BackupManager.shouldShowBackupAlert(googleConnected = true, firebaseConnected = false, pendingCount = 0))
-        assertTrue(BackupManager.shouldShowBackupAlert(googleConnected = true, firebaseConnected = true, pendingCount = 2))
-        assertFalse(BackupManager.shouldShowBackupAlert(googleConnected = true, firebaseConnected = true, pendingCount = 0))
+        assertTrue(BackupManager.shouldShowBackupAlert(driveConnected = false, pendingCount = 0))
+        assertTrue(BackupManager.shouldShowBackupAlert(driveConnected = true, pendingCount = 2))
+        assertTrue(BackupManager.shouldShowBackupAlert(driveConnected = true, pendingCount = 0, backupTaken = false))
+        assertTrue(BackupManager.shouldShowBackupAlert(driveConnected = true, pendingCount = 0, backupTaken = true, backupState = com.example.utils.BackupState.PENDING_OFFLINE))
+        assertFalse(BackupManager.shouldShowBackupAlert(driveConnected = true, pendingCount = 0, backupTaken = true, backupState = com.example.utils.BackupState.SUCCESS))
 
         BackupManager.clearPendingOfflineMutations(context)
         assertEquals(0, BackupManager.getPendingOfflineMutationsCount(context))
@@ -132,6 +134,12 @@ class BackupManagerTest {
         assertEquals(2, BackupManager.getPendingOfflineMutationsCount(context))
         BackupManager.clearPendingOfflineMutations(context)
         assertEquals(0, BackupManager.getPendingOfflineMutationsCount(context))
+
+        // Live pendingDriveBackupFlow reflects queued offline state and clears once synced
+        BackupManager.setPendingDriveBackup(context, true)
+        assertTrue(BackupManager.pendingDriveBackupFlow.value)
+        BackupManager.setPendingDriveBackup(context, false)
+        assertFalse(BackupManager.pendingDriveBackupFlow.value)
 
         BackupManager.performDailyBackup(context, """{"local":true}""")
         assertTrue(BackupManager.getLastLocalBackupTime(context) > 0L)

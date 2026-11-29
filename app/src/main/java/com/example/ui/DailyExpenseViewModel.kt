@@ -1,3 +1,4 @@
+// Do not change applicationId or signing.
 package com.example.ui
 
 import android.app.Application
@@ -7,9 +8,15 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.flatMap
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.example.data.*
+import com.example.ui.gallery.CustomerGalleryItem
+import com.example.utils.BackupManager
+import com.example.utils.LedgerDateFormatter
+import com.example.utils.PdfDateFilterMode
+import com.example.utils.PdfReportExporter
 import com.example.utils.SummaryAnchor
 import com.example.utils.SummaryGranularity
 import com.example.utils.SummaryPeriodHelper
@@ -17,9 +24,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
+import java.io.File
 import java.util.*
 
+import com.example.security.DriveBackupMetadata
+import com.example.security.EncryptedBackupCodec
+import com.example.security.GoogleDriveCloudClient
+import com.example.security.SecurityVault
 import com.example.utils.PdfImportEngine
 import com.example.utils.PdfImportEngine.MultiPdfImportSummary
 import com.example.domain.pdf.PdfPreviewItem
@@ -127,31 +138,11 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     private val _driveBackupsList = MutableStateFlow<List<com.example.utils.DriveBackupInfo>>(emptyList())
     val driveBackupsList: StateFlow<List<com.example.utils.DriveBackupInfo>> = _driveBackupsList.asStateFlow()
 
-    private val _driveFolderName = MutableStateFlow<String?>(com.example.utils.BackupManager.getDriveFolderName(application))
-    val driveFolderName: StateFlow<String?> = _driveFolderName.asStateFlow()
+    val driveFolderName: StateFlow<String?> = com.example.utils.BackupManager.driveFolderNameFlow
 
-    private val _hasPendingDriveBackup = MutableStateFlow(com.example.utils.BackupManager.hasPendingDriveBackup(application))
-    val hasPendingDriveBackup: StateFlow<Boolean> = _hasPendingDriveBackup.asStateFlow()
+    val hasPendingDriveBackup: StateFlow<Boolean> = com.example.utils.BackupManager.pendingDriveBackupFlow
 
     val backupStatus: StateFlow<com.example.utils.DriveBackupStatus> = com.example.utils.BackupManager.backupStatusFlow
-
-    // Isolated Firebase Cloud Backup & Google Account connection states
-    val firebaseBackupStatus: StateFlow<com.example.utils.FirebaseBackupStatus> =
-        com.example.utils.AppPreferencesManager.firebaseBackupStatusFlow
-
-    private val _firebaseBackupsList = MutableStateFlow<List<com.example.data.remote.FirebaseBackupSnapshot>>(emptyList())
-    val firebaseBackupsList: StateFlow<List<com.example.data.remote.FirebaseBackupSnapshot>> = _firebaseBackupsList.asStateFlow()
-
-    private val _isFirebaseBusy = MutableStateFlow(false)
-    val isFirebaseBusy: StateFlow<Boolean> = _isFirebaseBusy.asStateFlow()
-
-    private val _firebaseConnectionMessage = MutableStateFlow<String?>(null)
-    val firebaseConnectionMessage: StateFlow<String?> = _firebaseConnectionMessage.asStateFlow()
-
-    private val _googleAccountInfo = MutableStateFlow<com.example.auth.GoogleSignInAccountInfo?>(
-        com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()
-    )
-    val googleAccountInfo: StateFlow<com.example.auth.GoogleSignInAccountInfo?> = _googleAccountInfo.asStateFlow()
 
     val isNetworkOnline: StateFlow<Boolean> = com.example.utils.BackupManager.isOnlineFlow
     val lastLocalBackupTime: StateFlow<Long> = com.example.utils.BackupManager.lastLocalBackupTimeFlow
@@ -170,333 +161,181 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         val transactionsAdded: Int = 0,
         val expensesAdded: Int = 0,
         val hasProfileInBackup: Boolean = false,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val totalCustomers: Int = 0,
+        val totalTransactions: Int = 0,
+        val totalImages: Int = 0,
+        val totalBalance: Double = 0.0
     )
+
+    val backupTransferProgress: StateFlow<BackupManager.BackupTransferProgress> =
+        BackupManager.transferProgressFlow
 
     private val _pendingProfileRestore = MutableStateFlow<PendingProfileRestore?>(null)
     val pendingProfileRestore: StateFlow<PendingProfileRestore?> = _pendingProfileRestore.asStateFlow()
 
-    fun refreshFirebaseState() {
-        val account = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()
-        _googleAccountInfo.value = account
-        val ctx = getApplication<Application>()
-        if (account == null) {
-            _firebaseBackupsList.value = emptyList()
-            com.example.utils.AppPreferencesManager.refreshFirebaseStatus(
-                context = ctx,
-                isSignedIn = false,
-                userEmail = null,
-                snapshotCount = 0
-            )
-            return
-        }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                if (com.google.firebase.FirebaseApp.getApps(ctx).isNotEmpty()) {
-                    val repo = com.example.data.remote.FirebaseBackupRepository(ctx)
-                    val listRes = repo.listBackups()
-                    listRes.onSuccess { list ->
-                        _firebaseBackupsList.value = list
-                        com.example.utils.AppPreferencesManager.refreshFirebaseStatus(
-                            context = ctx,
-                            isSignedIn = true,
-                            userEmail = account.email,
-                            snapshotCount = list.size
-                        )
-                    }.onFailure { err ->
-                        com.example.utils.AppPreferencesManager.refreshFirebaseStatus(
-                            context = ctx,
-                            isSignedIn = true,
-                            userEmail = account.email
-                        )
-                        _firebaseConnectionMessage.value = err.localizedMessage
-                    }
-                }
-            } catch (e: Exception) {
-                _firebaseConnectionMessage.value = e.localizedMessage
-            }
-        }
-    }
-
-    fun onGoogleAccountSignedIn() {
-        val account = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()
-        _googleAccountInfo.value = account
-        val ctx = getApplication<Application>()
-        com.example.utils.AppPreferencesManager.refreshFirebaseStatus(
-            context = ctx,
-            isSignedIn = account != null,
-            userEmail = account?.email
-        )
-        refreshFirebaseState()
-    }
-
-    fun signOutGoogleAccount(onDone: (() -> Unit)? = null) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val ctx = getApplication<Application>()
-            com.example.auth.GoogleAuthHelper.signOut(ctx)
-            _googleAccountInfo.value = null
-            _firebaseBackupsList.value = emptyList()
-            _firebaseConnectionMessage.value = "Signed out of Google cloud backup account. Local ledger stays active offline."
-            com.example.utils.AppPreferencesManager.refreshFirebaseStatus(
-                context = ctx,
-                isSignedIn = false,
-                userEmail = null,
-                snapshotCount = 0
-            )
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onDone?.invoke()
-            }
-        }
-    }
-
-    fun testFirebaseConnection(onComplete: ((Boolean, String) -> Unit)? = null) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _isFirebaseBusy.value = true
-            try {
-                val repo = com.example.data.remote.FirebaseBackupRepository(ctx)
-                val res = repo.testConnection()
-                val ok = res.isSuccess
-                val msg = res.getOrElse { it.localizedMessage ?: "Firebase connection test failed" }
-                _firebaseConnectionMessage.value = msg
-                if (ok) refreshFirebaseState()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    onComplete?.invoke(ok, msg)
-                }
-            } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "Firebase connection error"
-                _firebaseConnectionMessage.value = msg
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    onComplete?.invoke(false, msg)
-                }
-            } finally {
-                _isFirebaseBusy.value = false
-            }
-        }
-    }
-
-    fun syncFirebaseBackupNow(onComplete: ((Boolean, String) -> Unit)? = null) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _isFirebaseBusy.value = true
-            try {
-                if (!com.example.utils.BackupManager.isFirebaseSignedIn(ctx)) {
-                    val msg = "Please sign in with Google in Settings -> Google Account first"
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(false, msg)
-                    }
-                    return@launch
-                }
-                if (!com.example.utils.BackupManager.isNetworkAvailable(ctx)) {
-                    com.example.utils.AppPreferencesManager.setPendingFirebaseBackup(ctx, true)
-                    com.example.utils.AppPreferencesManager.updateFirebaseStatus(
-                        context = ctx,
-                        state = com.example.utils.BackupState.PENDING_OFFLINE,
-                        errorMessage = "Offline: queued for automatic upload",
-                        userEmail = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()?.email
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(false, "Offline: Firebase sync queued for reconnection")
-                    }
-                    return@launch
-                }
-                com.example.utils.AppPreferencesManager.updateFirebaseStatus(
-                    context = ctx,
-                    state = com.example.utils.BackupState.IN_PROGRESS,
-                    errorMessage = null,
-                    userEmail = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()?.email
-                )
-                val pkg = com.example.utils.BackupManager.exportFullBackupPackage(ctx)
-                if (pkg.jsonString.isBlank()) {
-                    throw IllegalStateException("Backup export is empty")
-                }
-                val repo = com.example.data.remote.FirebaseBackupRepository(ctx)
-                val res = repo.uploadDailyBackup(
-                    jsonString = pkg.jsonString,
-                    customerCount = pkg.customerCount,
-                    transactionCount = pkg.transactionCount,
-                    hasUserProfile = pkg.hasUserProfile
-                )
-                if (res.isSuccess) {
-                    val snapshots = repo.listBackups().getOrNull() ?: emptyList()
-                    _firebaseBackupsList.value = snapshots
-                    val now = System.currentTimeMillis()
-                    com.example.utils.AppPreferencesManager.setPendingFirebaseBackup(ctx, false)
-                    com.example.utils.AppPreferencesManager.updateFirebaseStatus(
-                        context = ctx,
-                        state = com.example.utils.BackupState.SUCCESS,
-                        timestamp = now,
-                        errorMessage = null,
-                        userEmail = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()?.email,
-                        snapshotCount = snapshots.size
-                    )
-                    com.example.utils.BackupManager.markAllCloudSyncedIfReady(
-                        ctx,
-                        driveSucceeded = false,
-                        firebaseSucceeded = true
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(true, "Synced to Firebase Firestore (${snapshots.size} backup(s))")
-                    }
-                } else {
-                    val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Firebase upload failed"
-                    com.example.utils.AppPreferencesManager.setPendingFirebaseBackup(ctx, true)
-                    com.example.utils.AppPreferencesManager.updateFirebaseStatus(
-                        context = ctx,
-                        state = com.example.utils.BackupState.FAILED,
-                        errorMessage = errMsg,
-                        userEmail = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo()?.email
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(false, errMsg)
-                    }
-                }
-            } catch (e: Exception) {
-                val errMsg = e.localizedMessage ?: "Firebase backup failed"
-                com.example.utils.AppPreferencesManager.updateFirebaseStatus(
-                    context = ctx,
-                    state = com.example.utils.BackupState.FAILED,
-                    errorMessage = errMsg
-                )
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    onComplete?.invoke(false, errMsg)
-                }
-            } finally {
-                _isFirebaseBusy.value = false
-            }
-        }
-    }
-
-    fun restoreFirebaseBackup(
-        backupId: String,
-        authViewModel: AuthViewModel?,
-        onComplete: (FullBackupRestoreSummary) -> Unit
-    ) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _isFirebaseBusy.value = true
-            try {
-                val repo = com.example.data.remote.FirebaseBackupRepository(ctx)
-                val downloadRes = repo.downloadBackupJson(backupId)
-                if (downloadRes.isFailure) {
-                    val summary = FullBackupRestoreSummary(
-                        success = false,
-                        errorMessage = downloadRes.exceptionOrNull()?.localizedMessage ?: "Download failed"
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete(summary)
-                    }
-                    return@launch
-                }
-                val json = downloadRes.getOrThrow()
-                val summary = performFullBackupImportInternal(json, authViewModel)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    onComplete(summary)
-                }
-            } catch (e: Exception) {
-                val summary = FullBackupRestoreSummary(success = false, errorMessage = e.localizedMessage)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    onComplete(summary)
-                }
-            } finally {
-                _isFirebaseBusy.value = false
-            }
-        }
-    }
+    private var lastCancelledRestoreRetry: (() -> Unit)? = null
 
     fun refreshDailyBackupsList() {
-        com.example.utils.BackupManager.refreshBackupStatus(getApplication())
-        val list = com.example.utils.BackupManager.getDailyBackups(getApplication())
-        _dailyBackupsList.value = list
-        refreshDriveBackupsList()
-        refreshFirebaseState()
+        viewModelScope.launch(Dispatchers.IO) {
+            BackupManager.refreshBackupStatus(getApplication())
+            val list = BackupManager.getDailyBackups(getApplication())
+            _dailyBackupsList.value = list
+            val driveList = BackupManager.getDriveBackups(getApplication())
+            _driveBackupsList.value = driveList
+            BackupManager.refreshBackupStatus(getApplication())
+        }
     }
 
     fun refreshDriveBackupsList() {
-        _driveFolderName.value = com.example.utils.BackupManager.getDriveFolderName(getApplication())
-        _hasPendingDriveBackup.value = com.example.utils.BackupManager.hasPendingDriveBackup(getApplication())
-        com.example.utils.BackupManager.refreshBackupStatus(getApplication())
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val list = com.example.utils.BackupManager.getDriveBackups(getApplication())
+        viewModelScope.launch(Dispatchers.IO) {
+            BackupManager.refreshBackupStatus(getApplication())
+            val list = BackupManager.getDriveBackups(getApplication())
             _driveBackupsList.value = list
-            _hasPendingDriveBackup.value = com.example.utils.BackupManager.hasPendingDriveBackup(getApplication())
-            com.example.utils.BackupManager.refreshBackupStatus(getApplication())
+            BackupManager.refreshBackupStatus(getApplication())
         }
     }
 
     fun saveDriveFolderUri(uri: android.net.Uri) {
-        com.example.utils.BackupManager.saveDriveFolderUri(getApplication(), uri)
+        BackupManager.saveDriveFolderUri(getApplication(), uri)
         refreshDriveBackupsList()
     }
 
     fun clearDriveFolderUri() {
-        com.example.utils.BackupManager.clearDriveFolderUri(getApplication())
+        BackupManager.clearDriveFolderUri(getApplication())
         refreshDriveBackupsList()
     }
 
+    fun cancelBackupOrRestore() {
+        BackupManager.cancelActiveTransfer()
+    }
+
+    fun dismissBackupProgress() {
+        BackupManager.dismissTransferProgress()
+    }
+
+    fun resumeLastBackupRestore() {
+        lastCancelledRestoreRetry?.invoke()
+    }
+
+    data class PendingEncryptedRestore(
+        val stagedFile: File,
+        val deleteAfterUse: Boolean,
+        val preview: BackupManager.BackupRestorePreview,
+        val sourceLabel: String,
+        val defaultReplaceExisting: Boolean,
+        val onComplete: (FullBackupRestoreSummary) -> Unit
+    )
+
+    private val _pendingEncryptedRestore = MutableStateFlow<PendingEncryptedRestore?>(null)
+    val pendingEncryptedRestore: StateFlow<PendingEncryptedRestore?> = _pendingEncryptedRestore.asStateFlow()
+
+    private val _cloudBackupsList = MutableStateFlow<List<DriveBackupMetadata>>(emptyList())
+    val cloudBackupsList: StateFlow<List<DriveBackupMetadata>> = _cloudBackupsList.asStateFlow()
+
+    private val _cloudBackupsLoading = MutableStateFlow(false)
+    val cloudBackupsLoading: StateFlow<Boolean> = _cloudBackupsLoading.asStateFlow()
+
+    private val _cloudBackupsError = MutableStateFlow<String?>(null)
+    val cloudBackupsError: StateFlow<String?> = _cloudBackupsError.asStateFlow()
+
+    private val _isDbEmptyOnStartup = MutableStateFlow<Boolean?>(null)
+    val isDbEmptyOnStartup: StateFlow<Boolean?> = _isDbEmptyOnStartup.asStateFlow()
+
+    fun dismissPendingEncryptedRestore() {
+        val pending = _pendingEncryptedRestore.value
+        if (pending != null && pending.deleteAfterUse) {
+            runCatching { pending.stagedFile.delete() }
+        }
+        _pendingEncryptedRestore.value = null
+    }
+
+    fun refreshDatabaseEmptyCheck() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val empty = isDatabaseEmptyDirect()
+            _isDbEmptyOnStartup.value = empty
+            if (!empty && !SecurityVault.isOnboardingCompleted(getApplication())) {
+                // Existing user updating: mark onboarding bypassed so S1 never blocks them
+                SecurityVault.setOnboardingCompleted(getApplication(), true)
+            }
+        }
+    }
+
+    suspend fun isDatabaseEmptyDirect(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val db = AppDatabase.getDatabase(getApplication())
+            db.customerDao().getCustomerCountDirect() == 0 &&
+                db.transactionDao().getTransactionCountDirect() == 0 &&
+                db.monthlyExpenseDao().getExpenseCountDirect() == 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun refreshCloudBackups() {
+        val appCtx = getApplication<Application>()
+        if (!SecurityVault.getGoogleAccountState(appCtx).driveAuthorized) {
+            _cloudBackupsList.value = emptyList()
+            _cloudBackupsError.value = null
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _cloudBackupsLoading.value = true
+            _cloudBackupsError.value = null
+            val res = GoogleDriveCloudClient.listCloudBackups(appCtx)
+            if (res.isSuccess) {
+                _cloudBackupsList.value = res.getOrNull().orEmpty()
+            } else {
+                _cloudBackupsError.value = res.exceptionOrNull()?.message ?: "Could not load cloud backups"
+            }
+            _cloudBackupsLoading.value = false
+        }
+    }
+
+    fun testGoogleDriveConnection(onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = GoogleDriveCloudClient.testConnection(getApplication())
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun deleteAllCloudBackups(onResult: (Result<Int>) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = GoogleDriveCloudClient.deleteAllCloudBackups(getApplication())
+            if (res.isSuccess) {
+                _cloudBackupsList.value = emptyList()
+            }
+            withContext(Dispatchers.Main) { onResult(res) }
+        }
+    }
+
+    fun encryptExistingLocalBackupsNow(onResult: (Int) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = BackupManager.encryptExistingLocalBackups(getApplication())
+            refreshDailyBackupsList()
+            withContext(Dispatchers.Main) { onResult(count) }
+        }
+    }
+
+    fun dismissSecurityBanner() {
+        SecurityVault.setSecurityBannerDismissed(getApplication(), true)
+    }
+
     fun triggerDriveAutoBackupNow(onComplete: ((Boolean) -> Unit)? = null) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
-                com.example.utils.BackupManager.enqueueDriveBackupWork(getApplication())
-                val isOnline = com.example.utils.BackupManager.isNetworkAvailable(getApplication())
-                if (!isOnline) {
-                    com.example.utils.BackupManager.setPendingDriveBackup(getApplication(), true)
-                    com.example.utils.BackupManager.updateBackupStatus(
-                        getApplication(),
-                        com.example.utils.BackupState.PENDING_OFFLINE,
-                        com.example.utils.BackupManager.getLastDriveBackupTime(getApplication()),
-                        "Offline: backup queued"
-                    )
-                    refreshDriveBackupsList()
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(false)
-                    }
-                    return@launch
-                }
-
-                com.example.utils.BackupManager.updateBackupStatus(
-                    getApplication(),
-                    com.example.utils.BackupState.IN_PROGRESS,
-                    com.example.utils.BackupManager.getLastDriveBackupTime(getApplication()),
-                    null
-                )
-
-                val jsonStr = exportAllDataJson()
-                val success = if (jsonStr.isNotBlank()) {
-                    com.example.utils.BackupManager.performDailyBackup(getApplication(), jsonStr)
-                    com.example.utils.BackupManager.performDriveAutoBackup(getApplication(), jsonStr)
-                } else false
-
-                if (success) {
-                    val now = System.currentTimeMillis()
-                    com.example.utils.BackupManager.setPendingDriveBackup(getApplication(), false)
-                    com.example.utils.BackupManager.updateBackupStatus(
-                        getApplication(),
-                        com.example.utils.BackupState.SUCCESS,
-                        now,
-                        null
-                    )
-                    com.example.utils.BackupManager.markAllCloudSyncedIfReady(
-                        getApplication(),
-                        driveSucceeded = true,
-                        firebaseSucceeded = false
-                    )
-                } else {
-                    com.example.utils.BackupManager.setPendingDriveBackup(getApplication(), true)
-                    com.example.utils.BackupManager.updateBackupStatus(
-                        getApplication(),
-                        com.example.utils.BackupState.FAILED,
-                        com.example.utils.BackupManager.getLastDriveBackupTime(getApplication()),
-                        "Manual backup upload failed"
-                    )
-                }
-                refreshDriveBackupsList()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val appCtx = getApplication<Application>()
+                BackupManager.setPendingDriveBackup(appCtx, true)
+                BackupManager.enqueueDriveBackupWork(appCtx)
+                val success = BackupManager.performPendingDriveBackup(appCtx)
+                refreshDailyBackupsList()
+                refreshCloudBackups()
+                withContext(Dispatchers.Main) {
                     onComplete?.invoke(success)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     onComplete?.invoke(false)
                 }
             }
@@ -504,26 +343,327 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun triggerManualDailyBackup(onComplete: ((Boolean) -> Unit)? = null) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
-                val jsonStr = exportAllDataJson()
-                if (jsonStr.isNotBlank()) {
-                    val info = com.example.utils.BackupManager.performDailyBackup(getApplication(), jsonStr)
-                    refreshDailyBackupsList()
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(info != null)
-                    }
-                } else {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onComplete?.invoke(false)
-                    }
+                val info = BackupManager.performDailyBackup(getApplication(), trackProgress = true)
+                refreshDailyBackupsList()
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(info != null)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     onComplete?.invoke(false)
                 }
             }
+        }
+    }
+
+    fun exportBackupToUri(
+        targetUri: android.net.Uri,
+        encrypt: Boolean = SecurityVault.isProtectionConfigured(getApplication()),
+        onComplete: (BackupManager.BackupLedgerSummary?) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = BackupManager.exportBackupToUri(
+                context = getApplication(),
+                targetUri = targetUri,
+                trackProgress = true,
+                encrypt = encrypt
+            )
+            withContext(Dispatchers.Main) {
+                onComplete(summary)
+            }
+        }
+    }
+
+    fun restoreBackupFromUri(
+        sourceUri: android.net.Uri,
+        authViewModel: AuthViewModel?,
+        resumeFromCheckpoint: Boolean = false,
+        onComplete: (FullBackupRestoreSummary) -> Unit
+    ) {
+        val sourceKey = sourceUri.toString()
+        lastCancelledRestoreRetry = {
+            restoreBackupFromUri(sourceUri, authViewModel, resumeFromCheckpoint = true, onComplete = onComplete)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val stagedFile = File(appCtx.cacheDir, "import_uri_${System.nanoTime()}.tmp")
+            var isEncrypted = false
+            try {
+                appCtx.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    stagedFile.outputStream().use { out -> input.copyTo(out, 65536) }
+                }
+                if (stagedFile.exists() && stagedFile.length() > 0L) {
+                    val preview = BackupManager.inspectBackupFile(stagedFile)
+                    isEncrypted = preview.isEncrypted
+                    if (isEncrypted) {
+                        val dbEmpty = isDatabaseEmptyDirect()
+                        _pendingEncryptedRestore.value = PendingEncryptedRestore(
+                            stagedFile = stagedFile,
+                            deleteAfterUse = true,
+                            preview = preview,
+                            sourceLabel = "Selected Backup File",
+                            defaultReplaceExisting = dbEmpty,
+                            onComplete = onComplete
+                        )
+                        return@launch
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            val result = try {
+                if (stagedFile.exists() && stagedFile.length() > 0L) {
+                    stagedFile.inputStream().buffered(65536).use { stream ->
+                        BackupManager.importBackupFromStream(
+                            context = appCtx,
+                            inputStream = stream,
+                            sourceKey = sourceKey,
+                            resumeFromCheckpoint = resumeFromCheckpoint,
+                            trackProgress = true
+                        )
+                    }
+                } else {
+                    BackupManager.StreamingRestoreResult(
+                        success = false,
+                        errorMessage = "Could not open backup file."
+                    )
+                }
+            } catch (e: Exception) {
+                BackupManager.StreamingRestoreResult(
+                    success = false,
+                    errorMessage = e.localizedMessage ?: "Restore failed"
+                )
+            } finally {
+                if (!isEncrypted) stagedFile.delete()
+            }
+
+            if (result.success) {
+                lastCancelledRestoreRetry = null
+                result.profilePayload?.let { handleRestoredProfilePayload(it, authViewModel) }
+                syncMonthlyExpensesToLedgerDirect()
+                SecurityVault.recordVerifiedRestore(
+                    appCtx,
+                    SecurityVault.VerifiedRestoreSummary(
+                        timestampMillis = System.currentTimeMillis(),
+                        customerCount = result.customersAdded,
+                        transactionCount = result.transactionsAdded,
+                        expenseCount = result.expensesAdded,
+                        imageCount = BackupManager.computeCurrentLedgerSummary(appCtx).imageCount,
+                        sourceLabel = "Imported File"
+                    )
+                )
+            }
+            val summary = buildRestoreSummary(appCtx, result)
+            withContext(Dispatchers.Main) {
+                onComplete(summary)
+            }
+        }
+    }
+
+    fun restoreBackupFromFile(
+        sourceFile: File,
+        authViewModel: AuthViewModel?,
+        resumeFromCheckpoint: Boolean = false,
+        onComplete: (FullBackupRestoreSummary) -> Unit
+    ) {
+        val sourceKey = sourceFile.absolutePath
+        lastCancelledRestoreRetry = {
+            restoreBackupFromFile(sourceFile, authViewModel, resumeFromCheckpoint = true, onComplete = onComplete)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val preview = BackupManager.inspectBackupFile(sourceFile)
+            if (preview.isEncrypted) {
+                val dbEmpty = isDatabaseEmptyDirect()
+                _pendingEncryptedRestore.value = PendingEncryptedRestore(
+                    stagedFile = sourceFile,
+                    deleteAfterUse = false,
+                    preview = preview,
+                    sourceLabel = sourceFile.name,
+                    defaultReplaceExisting = dbEmpty,
+                    onComplete = onComplete
+                )
+                return@launch
+            }
+
+            val result = try {
+                sourceFile.inputStream().buffered(65536).use { stream ->
+                    BackupManager.importBackupFromStream(
+                        context = appCtx,
+                        inputStream = stream,
+                        sourceKey = sourceKey,
+                        resumeFromCheckpoint = resumeFromCheckpoint,
+                        trackProgress = true
+                    )
+                }
+            } catch (e: Exception) {
+                BackupManager.StreamingRestoreResult(
+                    success = false,
+                    errorMessage = e.localizedMessage ?: "Restore failed"
+                )
+            }
+
+            if (result.success) {
+                lastCancelledRestoreRetry = null
+                result.profilePayload?.let { handleRestoredProfilePayload(it, authViewModel) }
+                syncMonthlyExpensesToLedgerDirect()
+            }
+            val summary = buildRestoreSummary(appCtx, result)
+            withContext(Dispatchers.Main) {
+                onComplete(summary)
+            }
+        }
+    }
+
+    fun restoreEncryptedStagingFile(
+        request: PendingEncryptedRestore,
+        secret: String,
+        unlockMode: EncryptedBackupCodec.UnlockMode,
+        replaceExisting: Boolean,
+        allowAccountMismatch: Boolean,
+        authViewModel: AuthViewModel?,
+        onOutcome: (BackupManager.AtomicRestoreOutcome) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val outcome = BackupManager.performAtomicRestoreFromFile(
+                context = appCtx,
+                sourceFile = request.stagedFile,
+                secret = secret,
+                unlockMode = unlockMode,
+                replaceExistingData = replaceExisting,
+                allowAccountMismatch = allowAccountMismatch,
+                sourceLabel = request.sourceLabel,
+                trackProgress = true,
+                onApplyProfile = { payload ->
+                    authViewModel?.applyRestoredProfile(
+                        name = payload.name,
+                        businessName = payload.businessName,
+                        phone = payload.phone,
+                        email = payload.email,
+                        profileImagePath = java.io.File(appCtx.filesDir, "user_profile_avatar.jpg")
+                            .takeIf { it.exists() && it.length() > 0L }?.absolutePath
+                    )
+                }
+            )
+            if (outcome is BackupManager.AtomicRestoreOutcome.Success) {
+                syncMonthlyExpensesToLedgerDirect()
+                refreshDailyBackupsList()
+                dismissPendingEncryptedRestore()
+            }
+            withContext(Dispatchers.Main) {
+                onOutcome(outcome)
+            }
+        }
+    }
+
+    suspend fun downloadCloudBackupToStaging(meta: DriveBackupMetadata): Result<File> = withContext(Dispatchers.IO) {
+        val appCtx = getApplication<Application>()
+        val dest = File(appCtx.cacheDir, "cloud_dl_${meta.fileId}_${System.nanoTime()}.tmp")
+        GoogleDriveCloudClient.downloadCloudBackupToFile(appCtx, meta.fileId, dest)
+    }
+
+    suspend fun performAtomicCloudRestoreFromStagedFile(
+        stagedFile: File,
+        secret: String?,
+        unlockMode: EncryptedBackupCodec.UnlockMode?,
+        replaceExisting: Boolean,
+        allowAccountMismatch: Boolean,
+        sourceLabel: String,
+        authViewModel: AuthViewModel?
+    ): BackupManager.AtomicRestoreOutcome = withContext(Dispatchers.IO) {
+        val appCtx = getApplication<Application>()
+        val outcome = BackupManager.performAtomicRestoreFromFile(
+            context = appCtx,
+            sourceFile = stagedFile,
+            secret = secret,
+            unlockMode = unlockMode,
+            replaceExistingData = replaceExisting,
+            allowAccountMismatch = allowAccountMismatch,
+            sourceLabel = sourceLabel,
+            trackProgress = true,
+            onApplyProfile = { payload ->
+                authViewModel?.applyRestoredProfile(
+                    name = payload.name,
+                    businessName = payload.businessName,
+                    phone = payload.phone,
+                    email = payload.email,
+                    profileImagePath = File(appCtx.filesDir, "user_profile_avatar.jpg")
+                        .takeIf { it.exists() && it.length() > 0L }?.absolutePath
+                )
+            }
+        )
+        if (outcome is BackupManager.AtomicRestoreOutcome.Success) {
+            syncMonthlyExpensesToLedgerDirect()
+            refreshDailyBackupsList()
+            _isDbEmptyOnStartup.value = false
+        }
+        outcome
+    }
+
+    private suspend fun buildRestoreSummary(
+        appCtx: Application,
+        result: BackupManager.StreamingRestoreResult
+    ): FullBackupRestoreSummary {
+        if (!result.success) {
+            return FullBackupRestoreSummary(
+                success = false,
+                customersAdded = result.customersAdded,
+                transactionsAdded = result.transactionsAdded,
+                expensesAdded = result.expensesAdded,
+                hasProfileInBackup = result.profilePayload != null,
+                errorMessage = result.errorMessage
+            )
+        }
+        val afterSummary = BackupManager.computeCurrentLedgerSummary(appCtx)
+        return FullBackupRestoreSummary(
+            success = true,
+            customersAdded = result.customersAdded,
+            transactionsAdded = result.transactionsAdded,
+            expensesAdded = result.expensesAdded,
+            hasProfileInBackup = result.profilePayload != null,
+            totalCustomers = afterSummary.customerCount,
+            totalTransactions = afterSummary.transactionCount,
+            totalImages = afterSummary.imageCount,
+            totalBalance = afterSummary.totalBalance
+        )
+    }
+
+    private suspend fun handleRestoredProfilePayload(
+        payload: BackupManager.StreamingProfilePayload,
+        authViewModel: AuthViewModel?
+    ) {
+        if (authViewModel == null) return
+        val context = getApplication<Application>()
+        val current = authViewModel.userProfile.value
+        val differs = current.name != payload.name ||
+            current.businessName != payload.businessName ||
+            current.phone != payload.phone ||
+            current.email != payload.email ||
+            (payload.profileImageBase64 != null && current.profileImageUri == null)
+
+        if (authViewModel.hasExistingCustomProfile() && differs) {
+            _pendingProfileRestore.value = PendingProfileRestore(
+                name = payload.name,
+                businessName = payload.businessName,
+                phone = payload.phone,
+                email = payload.email,
+                profileImageBase64 = payload.profileImageBase64
+            )
+        } else {
+            val savedAvatarPath = if (!payload.profileImageBase64.isNullOrBlank()) {
+                com.example.utils.ImageUtils.saveProfileAvatar(context, payload.profileImageBase64)
+            } else null
+            authViewModel.applyRestoredProfile(
+                name = payload.name,
+                businessName = payload.businessName,
+                phone = payload.phone,
+                email = payload.email,
+                profileImagePath = savedAvatarPath
+            )
         }
     }
 
@@ -830,23 +970,6 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun updatePreviewTransactionAttachment(fileIndex: Int, txId: String, newAttachmentPath: String) {
-        val currentList = _pdfPreviewItems.value.map { item ->
-            val txList = item.transactions.map { it.copy() }.toMutableList()
-            item.copy(transactions = txList)
-        }.toMutableList()
-        if (fileIndex in currentList.indices) {
-            val item = currentList[fileIndex]
-            val txIndex = item.transactions.indexOfFirst { it.id == txId }
-            if (txIndex != -1) {
-                item.transactions[txIndex].attachmentPath = newAttachmentPath
-                item.transactions[txIndex].isError = false
-                item.transactions[txIndex].errorMessage = null
-                _pdfPreviewItems.value = currentList
-            }
-        }
-    }
-
     fun updatePreviewTransactionDate(fileIndex: Int, txId: String, newDateString: String) {
         val currentList = _pdfPreviewItems.value.map { item ->
             val txList = item.transactions.map { it.copy() }.toMutableList()
@@ -925,8 +1048,10 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         val database = AppDatabase.getDatabase(application)
         repository = DailyExpenseRepository(database, application)
 
-        // Background maintenance: orphaned image cleanup & temp cache cleanup
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        // Defer disk & status warmups off main thread so cold start / first frame renders cleanly
+        viewModelScope.launch(Dispatchers.IO) {
+            BackupManager.refreshBackupStatus(getApplication())
+            kotlinx.coroutines.delay(1500)
             try {
                 val activePaths = repository.getAllActiveImagePaths()
                 com.example.utils.ImageUtils.cleanOrphanedImages(getApplication(), activePaths)
@@ -936,20 +1061,29 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
             }
         }
 
-        // Automated Daily Backup Check (2-Day Rolling Cycle)
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(2000)
-            refreshDailyBackupsList()
-            if (com.example.utils.BackupManager.isBackupNeededToday(getApplication())) {
-                triggerManualDailyBackup()
+        // Automated Daily Backup Check (Streaming O(1) disk backup) + DB Empty Detection
+        viewModelScope.launch(Dispatchers.IO) {
+            val empty = isDatabaseEmptyDirect()
+            _isDbEmptyOnStartup.value = empty
+            if (!empty && !SecurityVault.isOnboardingCompleted(getApplication())) {
+                SecurityVault.setOnboardingCompleted(getApplication(), true)
+            }
+            kotlinx.coroutines.delay(2500)
+            val list = BackupManager.getDailyBackups(getApplication())
+            _dailyBackupsList.value = list
+            if (BackupManager.isBackupNeededToday(getApplication())) {
+                BackupManager.performDailyBackup(getApplication(), trackProgress = false)
+                _dailyBackupsList.value = BackupManager.getDailyBackups(getApplication())
             }
         }
 
-        // Real-time automatic syncing of monthly expenses into ledger
-        viewModelScope.launch {
-            repository.allExpenses.collect {
-                syncMonthlyExpensesToLedger()
-            }
+        // Real-time automatic syncing of monthly expenses into ledger via grouped SQL totals
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.observeGroupedMonthTotals()
+                .distinctUntilChanged()
+                .collect {
+                    syncMonthlyExpensesToLedgerDirect()
+                }
         }
     }
 
@@ -964,32 +1098,37 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         com.example.utils.BackupManager.pendingOfflineMutationsFlow,
         hasPendingDriveBackup
     ) { unsyncedDb, offlineMutations, pendingDrive ->
-        val pendingFirebase = com.example.utils.AppPreferencesManager.hasPendingFirebaseBackup(getApplication())
         val total = unsyncedDb + offlineMutations
-        if (total == 0 && (pendingDrive || pendingFirebase)) 1 else total
+        if (total == 0 && pendingDrive) 1 else total
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0
+        started = SharingStarted.Eagerly,
+        initialValue = com.example.utils.BackupManager.getPendingOfflineMutationsCount(application) +
+            (if (com.example.utils.BackupManager.hasPendingDriveBackup(application)) 1 else 0)
     )
 
     val showDashboardBackupAlert: StateFlow<Boolean> = combine(
         driveFolderName,
-        googleAccountInfo,
-        pendingSyncCount
-    ) { driveFolder, accountInfo, pendingCount ->
+        SecurityVault.googleAccountFlow,
+        pendingSyncCount,
+        backupStatus
+    ) { driveFolder, googleAcct, pendingCount, status ->
+        val driveConnected = driveFolder != null || (googleAcct.signedIn && googleAcct.driveAuthorized)
         com.example.utils.BackupManager.shouldShowBackupAlert(
-            googleConnected = driveFolder != null,
-            firebaseConnected = accountInfo != null,
-            pendingCount = pendingCount
+            driveConnected = driveConnected,
+            pendingCount = pendingCount,
+            backupTaken = status.lastBackupTimestamp > 0L,
+            backupState = status.state
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = com.example.utils.BackupManager.shouldShowBackupAlert(
-            googleConnected = com.example.utils.BackupManager.getDriveFolderName(application) != null,
-            firebaseConnected = com.example.auth.GoogleAuthHelper.getCurrentAccountInfo() != null,
-            pendingCount = 0
+            driveConnected = com.example.utils.BackupManager.isDriveConnected(application),
+            pendingCount = com.example.utils.BackupManager.getPendingOfflineMutationsCount(application) +
+                (if (com.example.utils.BackupManager.hasPendingDriveBackup(application)) 1 else 0),
+            backupTaken = com.example.utils.BackupManager.getLastDriveBackupTime(application) > 0L,
+            backupState = com.example.utils.BackupManager.backupStatusFlow.value.state
         )
     )
 
@@ -1000,6 +1139,15 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     private val debouncedCustomerSearch = _customerSearchQuery.debounce { q ->
         if (q.isBlank()) 0L else 250L
+    }
+
+    // 1b. Main Dashboard Global Search State (customers, credit/debit transactions, expenses)
+    private val _dashboardSearchQuery = MutableStateFlow("")
+    val dashboardSearchQuery: StateFlow<String> = _dashboardSearchQuery.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private val debouncedDashboardSearch = _dashboardSearchQuery.debounce { q ->
+        if (q.isBlank()) 0L else 120L
     }
 
     // 2. Independent Transaction Search State (Customer Details page only)
@@ -1015,6 +1163,16 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     private val _selectedFilter = MutableStateFlow(CustomerFilter.ALL)
     val selectedFilter: StateFlow<CustomerFilter> = _selectedFilter.asStateFlow()
 
+    private val _recentEntryTypeFilter = MutableStateFlow<String?>(null)
+    private val _pickerSearchQuery = MutableStateFlow("")
+    private val _selectedExpenseMonthYear = MutableStateFlow(LedgerDateFormatter.formatCurrentMonthYearKey())
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private val debouncedPickerSearch = _pickerSearchQuery.debounce { q ->
+        if (q.isBlank()) 0L else 250L
+    }
+
+    // Legacy flows preserved lazily (WhileSubscribed) for backward compatibility & existing tests
     val customersWithTransactions: StateFlow<List<CustomerWithTransactions>> =
         repository.customersWithTransactions.stateIn(
             scope = viewModelScope,
@@ -1051,8 +1209,6 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     ) { summaries, query, filter ->
         val cleanQuery = query.trim()
         summaries.filter { summary ->
-            // Customer search: Matches against customer fields only (name, mobileNumber, address, email, notes).
-            // Strictly does not search inside transactions (amount, comment, category, payment mode, etc.).
             val matchesQuery = cleanQuery.isBlank() ||
                     summary.customer.name.contains(cleanQuery, ignoreCase = true) ||
                     summary.customer.mobileNumber.contains(cleanQuery, ignoreCase = true) ||
@@ -1076,36 +1232,71 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         initialValue = emptyList()
     )
 
-    val dashboardSummary: StateFlow<DashboardSummary> = customerSummaries.map { summaries ->
-        var receive = 0.0
-        var pay = 0.0
-        var expenses = 0.0
-        summaries.forEach { s ->
-            val isDeduction = s.customer.name.contains("Deduction", ignoreCase = true)
-            if (isDeduction) {
-                val exp = if (s.netBalance != 0.0) kotlin.math.abs(s.netBalance) else s.totalPaid
-                expenses += exp
-            } else {
-                if (s.netBalance > 0) {
-                    receive += s.netBalance
-                } else if (s.netBalance < 0) {
-                    pay += Math.abs(s.netBalance)
-                }
-            }
+    // Scalable SQL-backed flows & Paging 3 streams (50,000+ customers / 900,000+ transactions)
+    val dashboardSummary: StateFlow<DashboardSummary> = repository.observeDashboardSummaryTuple()
+        .map { tuple ->
+            DashboardSummary(
+                totalYouWillReceive = tuple.totalYouWillReceive,
+                totalYouNeedToPay = tuple.totalYouNeedToPay,
+                totalExpenses = tuple.totalExpenses,
+                totalBalance = tuple.totalYouWillReceive - tuple.totalYouNeedToPay,
+                totalCustomersCount = tuple.totalCustomersCount
+            )
         }
-
-        DashboardSummary(
-            totalYouWillReceive = receive,
-            totalYouNeedToPay = pay,
-            totalExpenses = expenses,
-            totalBalance = receive - pay,
-            totalCustomersCount = summaries.size
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = DashboardSummary()
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DashboardSummary()
-    )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val customerSummariesPagedFlow: Flow<PagingData<CustomerBalanceSummary>> = combine(
+        debouncedCustomerSearch,
+        _selectedFilter
+    ) { query, filter ->
+        query to filter
+    }.flatMapLatest { (query, filter) ->
+        Pager(
+            config = PagingConfig(
+                pageSize = 30,
+                prefetchDistance = 12,
+                initialLoadSize = 40,
+                enablePlaceholders = false
+            )
+        ) {
+            repository.getCustomerSummariesPaged(filter, query)
+        }.flow.map { pagingData ->
+            pagingData.map { it.toCustomerBalanceSummary() }
+        }
+    }.cachedIn(viewModelScope)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val pickerCustomersPagedFlow: Flow<PagingData<CustomerEntity>> = debouncedPickerSearch
+        .flatMapLatest { query ->
+            Pager(
+                config = PagingConfig(
+                    pageSize = 30,
+                    prefetchDistance = 10,
+                    enablePlaceholders = false
+                )
+            ) {
+                repository.getCustomersPagedForPicker(query)
+            }.flow
+        }.cachedIn(viewModelScope)
+
+    fun setPickerSearchQuery(query: String) {
+        _pickerSearchQuery.value = query
+    }
+
+    val dueCustomersFlow: StateFlow<List<CustomerBalanceSummary>> = repository.observeDueCustomers()
+        .map { rows -> rows.map { it.toCustomerBalanceSummary() } }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     val allTransactions: StateFlow<List<TransactionEntity>> = repository.allTransactions.stateIn(
         scope = viewModelScope,
@@ -1113,27 +1304,205 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         initialValue = emptyList()
     )
 
-    val recentTransactions: StateFlow<List<RecentTransactionEntry>> = combine(
-        allTransactions,
-        customerSummaries
-    ) { transactions, summaries ->
-        val customerMap = summaries.associate { it.customer.id to it.customer }
-        transactions.mapNotNull { tx ->
-            customerMap[tx.customerId]?.let { cust ->
-                RecentTransactionEntry(transaction = tx, customer = cust)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val recentTransactions: StateFlow<List<RecentTransactionEntry>> = _recentEntryTypeFilter
+        .flatMapLatest { filterType ->
+            repository.observeRecentTransactionsWithCustomer(filterType, limit = 30)
+        }
+        .map { tuples ->
+            tuples.map { tuple ->
+                RecentTransactionEntry(
+                    transaction = tuple.toTransactionEntity(),
+                    customer = tuple.toCustomerEntity()
+                )
             }
-        }.take(30)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    fun setRecentEntryTypeFilter(filterType: String?) {
+        _recentEntryTypeFilter.value = filterType
+    }
 
     val allExpenses: StateFlow<List<MonthlyExpenseEntity>> = repository.allExpenses.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val dashboardGlobalSearchResults: StateFlow<com.example.utils.DashboardGlobalSearchResults> =
+        debouncedDashboardSearch
+            .mapLatest { rawQuery ->
+                val clean = rawQuery.trim()
+                if (clean.isBlank()) {
+                    com.example.utils.DashboardGlobalSearchResults(query = "")
+                } else {
+                    val lower = clean.lowercase(Locale.getDefault())
+                    val numeric = lower.replace("₹", "").replace(",", "").replace(" ", "").trim()
+                    val hasDigits = numeric.any { it.isDigit() }
+                    val dayRange = LedgerDateFormatter.parseSearchDateToDayRange(clean)
+
+                    val customerRows = repository.searchCustomersForDashboardDirect(clean, limit = 25)
+                    val txRows = repository.searchTransactionsForDashboardDirect(
+                        query = clean,
+                        numericQuery = numeric,
+                        hasDigits = hasDigits,
+                        dayRange = dayRange,
+                        limit = 25
+                    )
+                    val expenseRows = repository.searchExpensesForDashboardDirect(
+                        query = clean,
+                        numericQuery = numeric,
+                        hasDigits = hasDigits,
+                        dayRange = dayRange,
+                        limit = 25
+                    )
+
+                    com.example.utils.DashboardGlobalSearchResults(
+                        query = clean,
+                        customers = customerRows.map { it.toCustomerBalanceSummary() },
+                        transactions = txRows.map {
+                            RecentTransactionEntry(
+                                transaction = it.toTransactionEntity(),
+                                customer = it.toCustomerEntity()
+                            )
+                        },
+                        expenses = expenseRows
+                    )
+                }
+            }
+            .flowOn(Dispatchers.IO)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = com.example.utils.DashboardGlobalSearchResults()
+            )
+
+    fun setDashboardSearchQuery(query: String) {
+        _dashboardSearchQuery.value = query
+    }
+
+    fun clearDashboardSearchQuery() {
+        _dashboardSearchQuery.value = ""
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val customerDetailTotalsFlow: StateFlow<CustomerDetailTotalsTuple> = _activeCustomerDetailId
+        .flatMapLatest { custId ->
+            if (custId != null) repository.observeCustomerDetailTotals(custId)
+            else flowOf(CustomerDetailTotalsTuple(0.0, 0.0, 0))
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = CustomerDetailTotalsTuple(0.0, 0.0, 0)
+        )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val customerGalleryCountFlow: StateFlow<Int> = _activeCustomerDetailId
+        .flatMapLatest { custId ->
+            if (custId != null) repository.observeGalleryCountForCustomer(custId)
+            else flowOf(0)
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val customerDetailTransactionsPagedFlow: Flow<PagingData<TransactionWithRunningTotalTuple>> = combine(
+        _activeCustomerDetailId,
+        debouncedTxSearch
+    ) { custId, query ->
+        custId to query
+    }.flatMapLatest { (custId, query) ->
+        if (custId == null) {
+            flowOf(PagingData.empty())
+        } else {
+            val dayRange = if (query.isNotBlank()) LedgerDateFormatter.parseSearchDateToDayRange(query) else null
+            Pager(
+                config = PagingConfig(
+                    pageSize = 30,
+                    prefetchDistance = 12,
+                    initialLoadSize = 40,
+                    enablePlaceholders = false
+                )
+            ) {
+                repository.getCustomerTransactionsPagedWithTotals(custId, query, dayRange)
+            }.flow
+        }
+    }.cachedIn(viewModelScope)
+
+    fun getCustomerGalleryPagedFlow(customerId: Long): Flow<PagingData<CustomerGalleryItem>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = 24,
+                prefetchDistance = 8,
+                enablePlaceholders = false
+            )
+        ) {
+            repository.getCustomerGalleryTransactionsPaged(customerId)
+        }.flow.map { pagingData ->
+            pagingData.flatMap { tx ->
+                tx.attachmentPath
+                    .orEmpty()
+                    .split('|')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .mapIndexed { idx, path ->
+                        CustomerGalleryItem(
+                            id = "${tx.id}_${idx}_${path.hashCode()}",
+                            transaction = tx,
+                            imagePath = path,
+                            indexInTransaction = idx
+                        )
+                    }
+            }
+        }.cachedIn(viewModelScope)
+    }
+
+    fun setMonthlyExpenseMonth(monthYear: String) {
+        if (monthYear.isNotBlank()) {
+            _selectedExpenseMonthYear.value = monthYear
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val monthlyExpensesPagedFlow: Flow<PagingData<MonthlyExpenseEntity>> = _selectedExpenseMonthYear
+        .flatMapLatest { monthYear ->
+            Pager(
+                config = PagingConfig(
+                    pageSize = 30,
+                    prefetchDistance = 10,
+                    enablePlaceholders = false
+                )
+            ) {
+                repository.getMonthlyExpensesPaged(monthYear)
+            }.flow
+        }.cachedIn(viewModelScope)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val monthlyExpenseTotalsFlow: StateFlow<MonthTotalCountTuple> = _selectedExpenseMonthYear
+        .flatMapLatest { monthYear ->
+            repository.observeMonthTotalAndCount(monthYear)
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MonthTotalCountTuple(0.0, 0)
+        )
+
+    fun observeMonthExpenseTotalAndCount(monthYear: String): Flow<MonthTotalCountTuple> =
+        repository.observeMonthTotalAndCount(monthYear)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val filteredCustomerTransactions: StateFlow<List<TransactionEntity>> = combine(
@@ -1146,10 +1515,7 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         if (clean.isBlank()) {
             txList
         } else {
-            val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
             txList.filter { tx ->
-                // Transaction search: Searches only transactions of the active customer.
-                // Matches against amount, comment, category, payment mode, date, and status.
                 val commentMatches = tx.comment.lowercase().contains(clean)
                 val categoryMatches = tx.category.lowercase().contains(clean)
                 val modeMatches = tx.paymentMode.lowercase().contains(clean)
@@ -1160,7 +1526,7 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
                 val amountMatches = tx.amount.toString().contains(clean) ||
                         String.format(Locale.US, "%.2f", tx.amount).contains(clean) ||
                         String.format(Locale.US, "%.0f", tx.amount).contains(clean)
-                val dateStr = sdf.format(Date(tx.dateTimestamp)).lowercase()
+                val dateStr = LedgerDateFormatter.formatDateTimeWithYear(tx.dateTimestamp).lowercase()
                 val dateMatches = dateStr.contains(clean)
 
                 commentMatches || categoryMatches || modeMatches || statusMatches || amountMatches || dateMatches || typeMatches
@@ -1190,7 +1556,7 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
 
     fun setActiveCustomerDetailId(customerId: Long?) {
         _activeCustomerDetailId.value = customerId
-        _transactionSearchQuery.value = "" // Always start with empty search when entering/re-entering
+        _transactionSearchQuery.value = ""
     }
 
     fun getTransactionsForCustomerPagedFlow(customerId: Long): Flow<PagingData<TransactionEntity>> {
@@ -1212,6 +1578,28 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
     fun getCustomerFlow(customerId: Long): Flow<CustomerEntity?> {
         return repository.getCustomerById(customerId)
     }
+
+    private fun CustomerSummaryRowTuple.toCustomerBalanceSummary(): CustomerBalanceSummary =
+        CustomerBalanceSummary(
+            customer = CustomerEntity(
+                id = id,
+                name = name,
+                mobileNumber = mobileNumber,
+                address = address,
+                email = email,
+                notes = notes,
+                profilePhotoUri = profilePhotoUri,
+                collectToday = collectToday,
+                collectDueDate = collectDueDate,
+                createdTimestamp = createdTimestamp,
+                lastUpdatedTimestamp = lastUpdatedTimestamp,
+                reminderEnabled = reminderEnabled
+            ),
+            totalPaid = totalPaid,
+            totalReceived = totalReceived,
+            netBalance = totalPaid - totalReceived,
+            lastTransactionDate = lastTransactionDate
+        )
 
     // ---- Summary Tab (SQLite half-open boundaries + Graph + Paging 3 Entries) ----
     private val _summaryTopTab = MutableStateFlow(0)
@@ -1611,6 +1999,13 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun sendDueSmsRemindersNow(onComplete: (com.example.utils.DueSmsDispatchResult) -> Unit) {
+        viewModelScope.launch {
+            val result = com.example.work.DueReminderWorker.runDueRemindersNow(getApplication())
+            onComplete(result)
+        }
+    }
+
     fun deleteCustomer(
         customer: CustomerEntity,
         onSuccess: () -> Unit = {},
@@ -1620,28 +2015,6 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
             try {
                 withContext(Dispatchers.IO) {
                     repository.deleteCustomer(customer)
-                }
-                onSuccess()
-            } catch (e: Exception) {
-                onError(e)
-            }
-        }
-    }
-
-    fun toggleCollectToday(
-        customer: CustomerEntity,
-        onSuccess: () -> Unit = {},
-        onError: (Throwable) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    repository.updateCustomer(
-                        customer.copy(
-                            collectToday = !customer.collectToday,
-                            lastUpdatedTimestamp = System.currentTimeMillis()
-                        )
-                    )
                 }
                 onSuccess()
             } catch (e: Exception) {
@@ -1813,27 +2186,243 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun syncMonthlyExpensesToLedger() {
+    fun saveMonthlyExpenseWithAttachment(
+        monthYear: String,
+        title: String,
+        category: String,
+        amount: Double,
+        notes: String = "",
+        rawAttachmentUri: String?,
+        editingExpense: MonthlyExpenseEntity? = null,
+        onSuccess: () -> Unit = {},
+        onError: (Throwable) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val expenses = repository.allExpenses.firstOrNull() ?: emptyList()
-            val grouped = expenses.groupBy { it.monthYear }
-            val sdfInput = SimpleDateFormat("yyyy-MM", Locale.getDefault())
-            val sdfOutput = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+            try {
+                withContext(Dispatchers.IO) {
+                    val context = getApplication<Application>()
+                    val permanentPath = if (!rawAttachmentUri.isNullOrBlank()) {
+                        if (rawAttachmentUri.startsWith(context.filesDir.absolutePath) && File(rawAttachmentUri).exists()) {
+                            rawAttachmentUri
+                        } else {
+                            com.example.utils.ImageUtils.compressAndSaveImage(context, rawAttachmentUri, "attachments") ?: rawAttachmentUri
+                        }
+                    } else null
 
-            val currentCustomers = repository.allCustomers.firstOrNull() ?: emptyList()
-
-            grouped.forEach { (monthKey, list) ->
-                val totalExpense = list.sumOf { it.amount }
-                val readableMonth = try {
-                    val date = sdfInput.parse(monthKey)
-                    if (date != null) sdfOutput.format(date) else monthKey
-                } catch (e: Exception) {
-                    monthKey
+                    if (editingExpense == null) {
+                        repository.insertExpense(
+                            MonthlyExpenseEntity(
+                                monthYear = monthYear,
+                                title = title.trim(),
+                                category = category,
+                                amount = amount,
+                                notes = notes.trim(),
+                                attachmentPath = permanentPath
+                            )
+                        )
+                    } else {
+                        repository.updateExpense(
+                            editingExpense.copy(
+                                title = title.trim(),
+                                category = category,
+                                amount = amount,
+                                notes = notes.trim(),
+                                attachmentPath = permanentPath
+                            )
+                        )
+                    }
+                    syncMonthlyExpensesToLedgerDirect()
                 }
-                val customerName = "$readableMonth Deduction"
-                val existingCustomer = currentCustomers.find { it.name.equals(customerName, ignoreCase = true) }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e)
+            }
+        }
+    }
 
-                if (totalExpense > 0) {
+    suspend fun loadCustomerGalleryItems(customerId: Long): List<CustomerGalleryItem> = withContext(Dispatchers.IO) {
+        com.example.ui.gallery.flattenCustomerGalleryItems(
+            repository.getCustomerGalleryTransactionsDirect(customerId)
+        )
+    }
+
+    suspend fun getCustomerTransactionYears(customerId: Long): List<Int> = withContext(Dispatchers.IO) {
+        repository.getCustomerTransactionYearsDirect(customerId)
+    }
+
+    suspend fun computeCustomerPdfPeriodPreview(
+        customerId: Long,
+        filterMode: PdfDateFilterMode,
+        selectedMonth: Int,
+        selectedMonthYear: Int,
+        selectedYearOnly: Int,
+        startDateMillis: Long,
+        endDateMillis: Long
+    ): Triple<String, CustomerDetailTotalsTuple, Pair<Long, Long>> = withContext(Dispatchers.IO) {
+        val (bounds, label) = resolvePdfPeriodBounds(
+            filterMode = filterMode,
+            selectedMonth = selectedMonth,
+            selectedMonthYear = selectedMonthYear,
+            selectedYearOnly = selectedYearOnly,
+            startDateMillis = startDateMillis,
+            endDateMillis = endDateMillis
+        )
+        val totals = repository.getCustomerPeriodTotalsDirect(customerId, bounds.first, bounds.second)
+        Triple(label, totals, bounds)
+    }
+
+    suspend fun exportCustomerPdf(
+        context: android.content.Context,
+        customer: CustomerEntity,
+        filterMode: PdfDateFilterMode,
+        selectedMonth: Int,
+        selectedMonthYear: Int,
+        selectedYearOnly: Int,
+        startDateMillis: Long,
+        endDateMillis: Long
+    ): File? = withContext(Dispatchers.IO) {
+        val (bounds, label) = resolvePdfPeriodBounds(
+            filterMode = filterMode,
+            selectedMonth = selectedMonth,
+            selectedMonthYear = selectedMonthYear,
+            selectedYearOnly = selectedYearOnly,
+            startDateMillis = startDateMillis,
+            endDateMillis = endDateMillis
+        )
+        val periodTransactions = repository.getCustomerTransactionsInRangeDirect(
+            customerId = customer.id,
+            startMillis = bounds.first,
+            endMillis = bounds.second
+        )
+        if (periodTransactions.isEmpty()) return@withContext null
+        PdfReportExporter.generateCustomerLedgerPdf(
+            context = context,
+            customerName = customer.name,
+            mobileNumber = customer.mobileNumber,
+            transactions = periodTransactions,
+            periodLabel = label
+        )
+    }
+
+    suspend fun exportMonthlyReportPdf(
+        context: android.content.Context,
+        monthYear: String,
+        readableMonthLabel: String
+    ): File = withContext(Dispatchers.IO) {
+        val expenses = repository.getMonthlyExpensesByMonthDirect(monthYear)
+        val monthExpensesTotal = expenses.sumOf { it.amount }
+        val summary = repository.getDashboardSummaryTupleDirect()
+        PdfReportExporter.generateMonthlyReportPdf(
+            context = context,
+            monthPeriodStr = readableMonthLabel,
+            monthExpensesTotal = monthExpensesTotal,
+            monthExpenses = expenses,
+            totalYouWillReceive = summary.totalYouWillReceive,
+            totalYouNeedToPay = summary.totalYouNeedToPay,
+            totalCustomersCount = summary.totalCustomersCount
+        )
+    }
+
+    private fun resolvePdfPeriodBounds(
+        filterMode: PdfDateFilterMode,
+        selectedMonth: Int,
+        selectedMonthYear: Int,
+        selectedYearOnly: Int,
+        startDateMillis: Long,
+        endDateMillis: Long
+    ): Pair<Pair<Long, Long>, String> {
+        val monthNames = arrayOf(
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        )
+        return when (filterMode) {
+            PdfDateFilterMode.ALL -> (0L to Long.MAX_VALUE) to "All Available Dates"
+            PdfDateFilterMode.SPECIFIC_MONTH -> {
+                val safeMonth = selectedMonth.coerceIn(0, 11)
+                val startCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, selectedMonthYear)
+                    set(Calendar.MONTH, safeMonth)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val endCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, selectedMonthYear)
+                    set(Calendar.MONTH, safeMonth)
+                    set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }
+                (startCal.timeInMillis to endCal.timeInMillis) to "${monthNames[safeMonth]} $selectedMonthYear"
+            }
+            PdfDateFilterMode.SPECIFIC_YEAR -> {
+                val startCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, selectedYearOnly)
+                    set(Calendar.MONTH, 0)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val endCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, selectedYearOnly)
+                    set(Calendar.MONTH, 11)
+                    set(Calendar.DAY_OF_MONTH, 31)
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }
+                (startCal.timeInMillis to endCal.timeInMillis) to "Year $selectedYearOnly"
+            }
+            PdfDateFilterMode.DATE_RANGE -> {
+                val rawStart = minOf(startDateMillis, endDateMillis)
+                val rawEnd = maxOf(startDateMillis, endDateMillis)
+                val startCal = Calendar.getInstance().apply {
+                    timeInMillis = rawStart
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val endCal = Calendar.getInstance().apply {
+                    timeInMillis = rawEnd
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }
+                val startLabel = LedgerDateFormatter.formatDateWithYear(startCal.timeInMillis)
+                val endLabel = LedgerDateFormatter.formatDateWithYear(endCal.timeInMillis)
+                val label = if (startLabel == endLabel) startLabel else "$startLabel – $endLabel"
+                (startCal.timeInMillis to endCal.timeInMillis) to label
+            }
+        }
+    }
+
+    fun syncMonthlyExpensesToLedger() {
+        viewModelScope.launch(Dispatchers.IO) {
+            syncMonthlyExpensesToLedgerDirect()
+        }
+    }
+
+    private suspend fun syncMonthlyExpensesToLedgerDirect() {
+        val groupedTotals = repository.getGroupedMonthTotalsDirect()
+        val deductionCustomers = repository.getDeductionCustomersDirect()
+
+        repository.runInTransaction {
+            groupedTotals.forEach { tuple ->
+                val totalExpense = tuple.totalAmount
+                val readableMonth = LedgerDateFormatter.formatReadableMonthYear(tuple.monthYear)
+                val customerName = "$readableMonth Deduction"
+                val existingCustomer = deductionCustomers.find { it.name.equals(customerName, ignoreCase = true) }
+
+                if (totalExpense > 0.0) {
                     if (existingCustomer == null) {
                         val newCustId = repository.insertCustomer(
                             CustomerEntity(
@@ -1855,8 +2444,7 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
                             )
                         )
                     } else {
-                        val txs = repository.getTransactionsForCustomer(existingCustomer.id).firstOrNull() ?: emptyList()
-                        val tx = txs.firstOrNull()
+                        val tx = repository.getTransactionsForCustomerDirect(existingCustomer.id).firstOrNull()
                         if (tx != null && tx.amount != totalExpense) {
                             repository.updateTransaction(tx.copy(amount = totalExpense, transactionType = "I_PAID"))
                         }
@@ -1866,127 +2454,6 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
         }
-    }
-
-    fun addCustomCategory(name: String, colorHex: String = "#2E7D32") {
-        viewModelScope.launch {
-            repository.insertCategory(
-                CategoryEntity(
-                    name = name.trim(),
-                    isCustom = true,
-                    colorHex = colorHex
-                )
-            )
-        }
-    }
-
-    // Share & Reminder Helpers
-    fun getWhatsAppReminderText(customerName: String, pendingBalance: Double): String {
-        val formattedAmount = String.format("₹%,.2f", Math.abs(pendingBalance))
-        return if (pendingBalance > 0) {
-            "Hello $customerName,\n\nThis is a friendly payment reminder from Daily Expense & Ledger. Your current pending balance is $formattedAmount.\n\nPlease make the payment at your earliest convenience via Cash / UPI.\n\nThank you!"
-        } else {
-            "Hello $customerName,\n\nThank you for your business! Your current balance with us is settled ($formattedAmount).\n\nThank you!"
-        }
-    }
-
-    fun getSMSText(customerName: String, pendingBalance: Double): String {
-        val formattedAmount = String.format("₹%,.2f", Math.abs(pendingBalance))
-        return "Dear $customerName, your pending balance on Daily Expense & Ledger is $formattedAmount. Please settle at your convenience. Thanks!"
-    }
-
-    fun generateCSVExport(customerName: String, transactions: List<TransactionEntity>): String {
-        val sb = StringBuilder()
-        val totalPaid = transactions.filter { it.transactionType == "I_PAID" }.sumOf { it.amount }
-        val totalReceived = transactions.filter { it.transactionType == "I_RECEIVED" }.sumOf { it.amount }
-        val netBalance = totalPaid - totalReceived
-
-        val reportDateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-
-        sb.append("====================================================\n")
-        sb.append("   DAILY EXPENSE & LEDGER – CUSTOMER REPORT         \n")
-        sb.append("====================================================\n")
-        sb.append("Customer Name   : $customerName\n")
-        sb.append("Generated On    : $reportDateStr\n")
-        sb.append("Total Paid (Gave): ₹${String.format("%,.2f", totalPaid)}\n")
-        sb.append("Total Received  : ₹${String.format("%,.2f", totalReceived)}\n")
-        sb.append("Net Balance     : ₹${String.format("%,.2f", Math.abs(netBalance))} (${if (netBalance >= 0) "Customer Owes You" else "You Owe Customer"})\n")
-        sb.append("====================================================\n\n")
-
-        sb.append("Date & Time, Type, Amount (₹), Mode, Category, Running Balance (₹), Remarks\n")
-        sb.append("--------------------------------------------------------------------------------\n")
-
-        val sdf = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.getDefault())
-        var currentRunningBalance = 0.0
-
-        transactions.sortedBy { it.dateTimestamp }.forEach { tx ->
-            val dateStr = sdf.format(Date(tx.dateTimestamp))
-            val isPaid = tx.transactionType == "I_PAID"
-            if (isPaid) currentRunningBalance += tx.amount else currentRunningBalance -= tx.amount
-
-            val typeStr = if (isPaid) "I PAID (GAVE)" else "I RECEIVED (GOT)"
-            val commentClean = if (tx.comment.isBlank()) "-" else tx.comment.replace(",", " ")
-            sb.append("$dateStr, $typeStr, ${String.format("%.2f", tx.amount)}, ${tx.paymentMode}, ${tx.category}, ${String.format("%.2f", currentRunningBalance)}, $commentClean\n")
-        }
-        sb.append("--------------------------------------------------------------------------------\n")
-        sb.append("Thank you for using Daily Expense & Ledger..!\n")
-        return sb.toString()
-    }
-
-    private fun readBytesFromPathOrUri(context: android.content.Context, pathOrUri: String): ByteArray? {
-        return com.example.utils.ImageUtils.readImageBytes(context, pathOrUri)
-    }
-
-    private fun compressAndEncodeToBase64(bytes: ByteArray): String? {
-        return try {
-            val options = android.graphics.BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-
-            var sampleSize = 1
-            val maxDimension = 1600
-            if (options.outWidth > maxDimension || options.outHeight > maxDimension) {
-                val widthRatio = Math.round(options.outWidth.toFloat() / maxDimension.toFloat())
-                val heightRatio = Math.round(options.outHeight.toFloat() / maxDimension.toFloat())
-                sampleSize = Math.max(widthRatio, heightRatio)
-            }
-
-            val decodeOptions = android.graphics.BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-            }
-            val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
-                ?: return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-
-            val stream = java.io.ByteArrayOutputStream()
-            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, stream)
-            val compressedBytes = stream.toByteArray()
-            bitmap.recycle()
-            android.util.Base64.encodeToString(compressedBytes, android.util.Base64.NO_WRAP)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            try {
-                android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            } catch (ex: Exception) {
-                null
-            }
-        }
-    }
-
-    private fun imageStringToJsonArray(context: android.content.Context, multiPathString: String?): org.json.JSONArray {
-        val jsonArray = org.json.JSONArray()
-        if (multiPathString.isNullOrBlank()) return jsonArray
-        val paths = multiPathString.split(Regex("[|,]")).map { it.trim() }.filter { it.isNotBlank() }
-        paths.forEach { path ->
-            val bytes = readBytesFromPathOrUri(context, path)
-            if (bytes != null && bytes.isNotEmpty()) {
-                val base64 = compressAndEncodeToBase64(bytes)
-                if (!base64.isNullOrBlank()) {
-                    jsonArray.put(base64)
-                }
-            }
-        }
-        return jsonArray
     }
 
     private fun restoreBase64JsonArrayToLocalPaths(context: android.content.Context, jsonArray: org.json.JSONArray?, subDir: String): String? {
@@ -2009,6 +2476,10 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         if (base64Str.isNullOrBlank()) return null
         val context = getApplication<android.app.Application>()
         return com.example.utils.ImageUtils.compressAndSaveImage(context, base64Str, subDir)
+    }
+
+    suspend fun getCurrentBackupSummary(): com.example.utils.BackupManager.BackupLedgerSummary {
+        return com.example.utils.BackupManager.computeCurrentLedgerSummary(getApplication())
     }
 
     suspend fun exportAllDataJson(): String {
@@ -2044,15 +2515,13 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
                 com.example.utils.ImageUtils.saveProfileAvatar(ctx, pending.profileImageBase64)
             } else null
 
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                authViewModel.applyRestoredProfile(
-                    name = pending.name,
-                    businessName = pending.businessName,
-                    phone = pending.phone,
-                    email = pending.email,
-                    profileImagePath = savedAvatarPath
-                )
-            }
+            authViewModel.applyRestoredProfile(
+                name = pending.name,
+                businessName = pending.businessName,
+                phone = pending.phone,
+                email = pending.email,
+                profileImagePath = savedAvatarPath
+            )
         }
     }
 
@@ -2060,234 +2529,50 @@ class DailyExpenseViewModel(application: Application) : AndroidViewModel(applica
         return performFullBackupImportInternal(jsonString, authViewModel = null).success
     }
 
-    private fun optStringSafe(obj: org.json.JSONObject, key: String, fallback: String = ""): String {
-        if (!obj.has(key) || obj.isNull(key)) return fallback
-        val value = obj.optString(key, fallback)
-        return if (value.equals("null", ignoreCase = true)) fallback else value
-    }
-
     internal suspend fun performFullBackupImportInternal(
         jsonString: String,
         authViewModel: AuthViewModel?
-    ): FullBackupRestoreSummary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        return@withContext try {
-            val rootObj = org.json.JSONObject(jsonString)
-            val custArray = rootObj.optJSONArray("customers") ?: org.json.JSONArray()
-            val txArray = rootObj.optJSONArray("transactions") ?: org.json.JSONArray()
-            val context = getApplication<android.app.Application>()
-
-            val idMap = mutableMapOf<Long, Long>()
-
-            // Fetch current existing customers & transactions in bulk
-            val existingCustomers = repository.allCustomers.firstOrNull() ?: emptyList()
-            val existingTxs = repository.allTransactions.firstOrNull() ?: emptyList()
-
-            val existingTxKeySet = mutableSetOf<String>()
-            existingTxs.forEach { tx ->
-                val key = "${tx.customerId}_${tx.transactionType}_${(tx.amount * 100).toLong()}_${tx.dateTimestamp}_${tx.comment.trim()}"
-                existingTxKeySet.add(key)
+    ): FullBackupRestoreSummary = withContext(Dispatchers.IO) {
+        val appCtx = getApplication<Application>()
+        val result = try {
+            jsonString.byteInputStream(Charsets.UTF_8).use { stream ->
+                BackupManager.importBackupFromStream(
+                    context = appCtx,
+                    inputStream = stream,
+                    sourceKey = "",
+                    resumeFromCheckpoint = false,
+                    trackProgress = false
+                )
             }
-
-            var customersAdded = 0
-            for (i in 0 until custArray.length()) {
-                val obj = custArray.getJSONObject(i)
-                val oldId = obj.optLong("id", 0L)
-                val nameVal = optStringSafe(obj, "name").trim()
-                if (nameVal.isBlank()) continue
-                val mobileVal = optStringSafe(obj, "mobileNumber").trim()
-                val dueDateVal = if (!obj.isNull("collectDueDate")) obj.optLong("collectDueDate", 0L) else 0L
-
-                val restoredPhotoUri = when {
-                    obj.has("profilePhotoBase64List") && !obj.isNull("profilePhotoBase64List") ->
-                        restoreBase64JsonArrayToLocalPaths(context, obj.getJSONArray("profilePhotoBase64List"), "profile_photos")
-                    obj.has("profilePhotoBase64") && optStringSafe(obj, "profilePhotoBase64").isNotBlank() ->
-                        saveBase64ToLocalFile(optStringSafe(obj, "profilePhotoBase64"), "profile_photos")
-                    else -> {
-                        val rawUri = optStringSafe(obj, "profilePhotoUri").trim()
-                        if (rawUri.isNotBlank() && java.io.File(rawUri).exists()) rawUri else null
-                    }
-                }
-
-                val matchingCustomer = existingCustomers.find { existing ->
-                    existing.name.trim().equals(nameVal, ignoreCase = true) ||
-                        (mobileVal.isNotBlank() && existing.mobileNumber.trim() == mobileVal)
-                }
-
-                val targetCustId = if (matchingCustomer != null) {
-                    if (matchingCustomer.profilePhotoUri.isNullOrBlank() && restoredPhotoUri != null) {
-                        repository.updateCustomer(matchingCustomer.copy(profilePhotoUri = restoredPhotoUri))
-                    }
-                    matchingCustomer.id
-                } else {
-                    customersAdded++
-                    repository.insertCustomer(
-                        CustomerEntity(
-                            name = nameVal,
-                            mobileNumber = mobileVal,
-                            address = optStringSafe(obj, "address"),
-                            email = optStringSafe(obj, "email"),
-                            notes = optStringSafe(obj, "notes"),
-                            profilePhotoUri = restoredPhotoUri,
-                            collectToday = obj.optBoolean("collectToday", false),
-                            collectDueDate = if (dueDateVal > 0) dueDateVal else null,
-                            lastUpdatedTimestamp = obj.optLong("lastUpdatedTimestamp", System.currentTimeMillis())
-                        )
-                    )
-                }
-
-                if (oldId != 0L) {
-                    idMap[oldId] = targetCustId
-                }
-            }
-
-            val newTransactionsToInsert = mutableListOf<TransactionEntity>()
-
-            for (i in 0 until txArray.length()) {
-                val obj = txArray.getJSONObject(i)
-                val oldCustId = obj.optLong("customerId", 0L)
-                val targetCustId = idMap[oldCustId] ?: oldCustId
-                if (targetCustId <= 0L) continue
-
-                val txType = optStringSafe(obj, "transactionType", "I_PAID")
-                val txAmount = obj.optDouble("amount", 0.0)
-                val txDate = obj.optLong("dateTimestamp", System.currentTimeMillis())
-                val txComment = optStringSafe(obj, "comment").trim()
-                val txCategory = optStringSafe(obj, "category", "General").ifBlank { "General" }
-                val txPaymentMode = optStringSafe(obj, "paymentMode", "CASH").ifBlank { "CASH" }
-
-                val restoredAttachPath = when {
-                    obj.has("attachmentBase64List") && !obj.isNull("attachmentBase64List") ->
-                        restoreBase64JsonArrayToLocalPaths(context, obj.getJSONArray("attachmentBase64List"), "attachments")
-                    obj.has("attachmentBase64") && optStringSafe(obj, "attachmentBase64").isNotBlank() ->
-                        saveBase64ToLocalFile(optStringSafe(obj, "attachmentBase64"), "attachments")
-                    else -> {
-                        val rawPath = optStringSafe(obj, "attachmentPath").trim()
-                        if (rawPath.isNotBlank() && java.io.File(rawPath).exists()) rawPath else null
-                    }
-                }
-
-                val txKey = "${targetCustId}_${txType}_${(txAmount * 100).toLong()}_${txDate}_${txComment}"
-
-                if (!existingTxKeySet.contains(txKey)) {
-                    existingTxKeySet.add(txKey)
-                    newTransactionsToInsert.add(
-                        TransactionEntity(
-                            customerId = targetCustId,
-                            transactionType = txType,
-                            amount = txAmount,
-                            dateTimestamp = txDate,
-                            comment = txComment,
-                            category = txCategory,
-                            paymentMode = txPaymentMode,
-                            attachmentPath = restoredAttachPath
-                        )
-                    )
-                }
-            }
-
-            newTransactionsToInsert.chunked(200).forEach { chunk ->
-                repository.insertTransactionsBatch(chunk)
-            }
-
-            // Restore Monthly Expenses if present in JSON
-            var expensesAdded = 0
-            if (rootObj.has("monthlyExpenses") && !rootObj.isNull("monthlyExpenses")) {
-                val expArray = rootObj.getJSONArray("monthlyExpenses")
-                val existingExpenses = repository.allExpenses.firstOrNull() ?: emptyList()
-                val existingExpKeySet = existingExpenses.map { "${it.monthYear}_${it.title.trim()}_${(it.amount * 100).toLong()}" }.toSet()
-
-                for (i in 0 until expArray.length()) {
-                    val obj = expArray.getJSONObject(i)
-                    val monthYear = optStringSafe(obj, "monthYear")
-                    val title = optStringSafe(obj, "title").trim()
-                    val category = optStringSafe(obj, "category", "General").ifBlank { "General" }
-                    val amount = obj.optDouble("amount", 0.0)
-                    val dateTimestamp = obj.optLong("dateTimestamp", System.currentTimeMillis())
-                    val notes = optStringSafe(obj, "notes")
-
-                    val restoredAttachPath = when {
-                        obj.has("attachmentBase64List") && !obj.isNull("attachmentBase64List") ->
-                            restoreBase64JsonArrayToLocalPaths(context, obj.getJSONArray("attachmentBase64List"), "attachments")
-                        obj.has("attachmentBase64") && optStringSafe(obj, "attachmentBase64").isNotBlank() ->
-                            saveBase64ToLocalFile(optStringSafe(obj, "attachmentBase64"), "attachments")
-                        else -> {
-                            val rawPath = optStringSafe(obj, "attachmentPath").trim()
-                            if (rawPath.isNotBlank() && java.io.File(rawPath).exists()) rawPath else null
-                        }
-                    }
-
-                    val key = "${monthYear}_${title}_${(amount * 100).toLong()}"
-                    if (title.isNotBlank() && amount > 0.0 && !existingExpKeySet.contains(key)) {
-                        expensesAdded++
-                        repository.insertExpense(
-                            MonthlyExpenseEntity(
-                                monthYear = monthYear,
-                                title = title,
-                                category = category,
-                                amount = amount,
-                                dateTimestamp = dateTimestamp,
-                                notes = notes,
-                                attachmentPath = restoredAttachPath
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Handle optional userProfile restoration (conflict-aware; legacy backups without userProfile leave current profile untouched)
-            var hasProfile = false
-            val profileObj = rootObj.optJSONObject("userProfile")
-            if (profileObj != null) {
-                hasProfile = true
-                val bName = optStringSafe(profileObj, "name")
-                val bBusiness = optStringSafe(profileObj, "businessName")
-                val bPhone = optStringSafe(profileObj, "phone")
-                val bEmail = optStringSafe(profileObj, "email")
-                val bImgBase64 = optStringSafe(profileObj, "profileImageBase64").ifBlank { null }
-
-                if (authViewModel != null) {
-                    val current = authViewModel.userProfile.value
-                    val differs = current.name != bName ||
-                        current.businessName != bBusiness ||
-                        current.phone != bPhone ||
-                        current.email != bEmail ||
-                        (bImgBase64 != null && current.profileImageUri == null)
-
-                    if (authViewModel.hasExistingCustomProfile() && differs) {
-                        _pendingProfileRestore.value = PendingProfileRestore(
-                            name = bName,
-                            businessName = bBusiness,
-                            phone = bPhone,
-                            email = bEmail,
-                            profileImageBase64 = bImgBase64
-                        )
-                    } else {
-                        val savedAvatarPath = if (!bImgBase64.isNullOrBlank()) {
-                            com.example.utils.ImageUtils.saveProfileAvatar(context, bImgBase64)
-                        } else null
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            authViewModel.applyRestoredProfile(
-                                name = bName,
-                                businessName = bBusiness,
-                                phone = bPhone,
-                                email = bEmail,
-                                profileImagePath = savedAvatarPath
-                            )
-                        }
-                    }
-                }
-            }
-
-            FullBackupRestoreSummary(
-                success = true,
-                customersAdded = customersAdded,
-                transactionsAdded = newTransactionsToInsert.size,
-                expensesAdded = expensesAdded,
-                hasProfileInBackup = hasProfile
-            )
         } catch (e: Exception) {
-            e.printStackTrace()
-            FullBackupRestoreSummary(success = false, errorMessage = e.localizedMessage ?: "Invalid backup JSON")
+            BackupManager.StreamingRestoreResult(
+                success = false,
+                errorMessage = e.localizedMessage ?: "Invalid backup JSON"
+            )
+        }
+        if (result.success) {
+            result.profilePayload?.let { handleRestoredProfilePayload(it, authViewModel) }
+            syncMonthlyExpensesToLedgerDirect()
+        }
+        buildRestoreSummary(appCtx, result)
+    }
+
+    fun getWhatsAppReminderText(customerName: String, netBalance: Double): String {
+        val shopName = com.example.utils.DueReminderHelper.getShopDisplayName(getApplication())
+        val shopFooter = shopName?.let { "\n- $it" } ?: ""
+        return when {
+            netBalance > 0.0 -> com.example.utils.DueReminderHelper.buildReminderMessage(
+                customerName = customerName,
+                netBalance = netBalance,
+                dueDateMillis = null,
+                businessName = shopName
+            )
+            netBalance < 0.0 -> {
+                val amountFormatted = String.format(Locale.US, "₹%,.2f", kotlin.math.abs(netBalance))
+                "Hello $customerName,\nLedger account summary: credit balance of $amountFormatted in your favor.\nThank you!$shopFooter"
+            }
+            else -> "Hello $customerName,\nYour ledger balance is settled (₹0.00).\nThank you!$shopFooter"
         }
     }
 }
+

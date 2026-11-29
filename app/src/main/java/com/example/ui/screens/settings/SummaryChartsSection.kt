@@ -1097,7 +1097,11 @@ private fun SummaryMonthYearPickerDialog(
                         .fillMaxWidth()
                         .height(180.dp)
                 ) {
-                    items((0..11).toList()) { mIdx ->
+                    items(
+                        items = (0..11).toList(),
+                        key = { it },
+                        contentType = { "month_cell" }
+                    ) { mIdx ->
                         val isFuture = tempYear > today.year || (tempYear == today.year && mIdx > today.monthZeroBased)
                         val isSelected = mIdx == tempMonth && !isFuture
                         Surface(
@@ -1173,7 +1177,11 @@ private fun SummaryYearPickerDialog(
                     .fillMaxWidth()
                     .height(210.dp)
             ) {
-                items(years) { yr ->
+                items(
+                    items = years,
+                    key = { it },
+                    contentType = { "year_cell" }
+                ) { yr ->
                     val isSelected = yr == initialYear
                     Surface(
                         shape = RoundedCornerShape(10.dp),

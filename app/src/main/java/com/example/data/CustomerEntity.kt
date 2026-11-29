@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
         Index("name"),
         Index("mobileNumber"),
         Index("lastUpdatedTimestamp"),
+        Index(value = ["lastUpdatedTimestamp", "id"]),
         Index("collectToday"),
         Index("collectDueDate")
     ]

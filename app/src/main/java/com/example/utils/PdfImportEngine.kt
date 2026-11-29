@@ -58,15 +58,18 @@ data class Phase1Result(
 
 object PdfImportEngine {
 
-    private var isPdfBoxInitialized = false
+    private val isPdfBoxInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private fun initPdfBoxIfNeeded(context: Context) {
-        if (!isPdfBoxInitialized) {
-            try {
-                PDFBoxResourceLoader.init(context.applicationContext)
-                isPdfBoxInitialized = true
-            } catch (e: Exception) {
-                e.printStackTrace()
+    internal fun initPdfBoxIfNeeded(context: Context) {
+        if (isPdfBoxInitialized.get()) return
+        synchronized(this) {
+            if (!isPdfBoxInitialized.get()) {
+                try {
+                    PDFBoxResourceLoader.init(context.applicationContext)
+                    isPdfBoxInitialized.set(true)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }

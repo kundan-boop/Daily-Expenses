@@ -10,7 +10,9 @@ import androidx.room.PrimaryKey
     indices = [
         Index("monthYear"),
         Index("dateTimestamp"),
+        Index(value = ["monthYear", "dateTimestamp"]),
         Index("category"),
+        Index("amount"),
         Index("synced")
     ]
 )

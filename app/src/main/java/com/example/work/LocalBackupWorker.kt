@@ -21,14 +21,9 @@ class LocalBackupWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         Log.d(TAG, "LocalBackupWorker triggered by WorkManager (attempt $runAttemptCount)...")
         try {
-            val pkg = BackupManager.exportFullBackupPackage(applicationContext)
-            if (pkg.jsonString.isBlank()) {
-                Log.w(TAG, "Export produced empty backup JSON; skipping write.")
-                return@withContext Result.success()
-            }
-            val written = BackupManager.performDailyBackup(applicationContext, pkg.jsonString)
+            val written = BackupManager.performDailyBackup(applicationContext)
             if (written != null) {
-                Log.d(TAG, "7-day local backup snapshot updated cleanly (retaining up to 4 copies).")
+                Log.d(TAG, "7-day local backup snapshot updated cleanly (retaining up to ${BackupManager.MAX_LOCAL_BACKUP_COPIES} copies).")
                 Result.success()
             } else {
                 Result.retry()

@@ -40,16 +40,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
+import com.example.data.CustomerDetailTotalsTuple
 import com.example.data.CustomerEntity
 import com.example.data.TransactionEntity
 import com.example.ui.DailyExpenseViewModel
+import com.example.ui.gallery.CustomerGalleryItem
 import com.example.ui.gallery.CustomerGalleryScreen
 import com.example.ui.gallery.FullScreenImageViewer
-import com.example.ui.gallery.flattenCustomerGalleryItems
 import com.example.ui.theme.*
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -114,15 +119,13 @@ fun CustomerDetailScreen(
         return
     }
 
-    val transactionsFlow = remember(customer.id) { viewModel.getTransactionsForCustomer(customer.id) }
-    val transactions by transactionsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val scope = rememberCoroutineScope()
+    val detailTotals by viewModel.customerDetailTotalsFlow.collectAsStateWithLifecycle()
+    val galleryCount by viewModel.customerGalleryCountFlow.collectAsStateWithLifecycle()
 
-    val pagedTransactionsFlow = remember(customer.id) { viewModel.getTransactionsForCustomerPagedFlow(customer.id) }
-    val pagedTransactions = pagedTransactionsFlow.collectAsLazyPagingItems()
-
-    // Independent Transaction Search State & Debounced Results from ViewModel
+    // Independent Transaction Search State & Paging 3 SQL Results from ViewModel
     val searchQuery by viewModel.transactionSearchQuery.collectAsStateWithLifecycle()
-    val filteredTransactions by viewModel.filteredCustomerTransactions.collectAsStateWithLifecycle()
+    val pagedTxTuples = viewModel.customerDetailTransactionsPagedFlow.collectAsLazyPagingItems()
     var isSearchVisible by remember { mutableStateOf(false) }
 
     // Set active customer in ViewModel for transaction search and clear on exit
@@ -142,6 +145,8 @@ fun CustomerDetailScreen(
     // Single deterministic BackHandler so predictive back & IME transitions never race
     var showGalleryOverlay by remember { mutableStateOf(false) }
     var viewingImageTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var viewerItems by remember { mutableStateOf<List<CustomerGalleryItem>>(emptyList()) }
+    var viewerInitialIndex by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = !showGalleryOverlay && viewingImageTarget == null) {
         val liveImeVisible = isImeVisible ||
@@ -163,22 +168,9 @@ fun CustomerDetailScreen(
         }
     }
 
-    val totalPaid = transactions.filter { it.transactionType == "I_PAID" }.sumOf { it.amount }
-    val totalReceived = transactions.filter { it.transactionType == "I_RECEIVED" }.sumOf { it.amount }
+    val totalPaid = detailTotals.totalPaid
+    val totalReceived = detailTotals.totalReceived
     val netBalance = totalPaid - totalReceived // Positive = YOU GET, Negative = YOU GIVE
-
-    // Cumulative balance calculated chronologically (oldest to newest: dateTimestamp ASC, id ASC)
-    val runningTotalsByTxId by remember(transactions) {
-        derivedStateOf {
-            com.example.utils.PdfReportExporter.computeRunningTotals(transactions)
-        }
-    }
-
-    val galleryItems = remember(transactions) {
-        flattenCustomerGalleryItems(transactions)
-    }
-
-    val sdf = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
 
     var showDeleteCustomerDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -187,11 +179,18 @@ fun CustomerDetailScreen(
 
     val txListState = rememberLazyListState()
     val searchTxListState = rememberLazyListState()
-    val topTxId = remember(transactions) { transactions.firstOrNull()?.id }
-    LaunchedEffect(topTxId, transactions.size) {
-        if (transactions.isNotEmpty()) {
-            txListState.animateScrollToItem(0)
-            searchTxListState.animateScrollToItem(0)
+    var lastTopTxId by remember(customer.id) { mutableStateOf<Long?>(null) }
+    val topTxId by remember {
+        derivedStateOf {
+            if (pagedTxTuples.itemCount > 0) pagedTxTuples.peek(0)?.id else null
+        }
+    }
+    LaunchedEffect(topTxId) {
+        if (topTxId != null) {
+            if (lastTopTxId != null && topTxId != lastTopTxId && !txListState.isScrollInProgress && searchQuery.isBlank()) {
+                txListState.animateScrollToItem(0)
+            }
+            lastTopTxId = topTxId
         }
     }
 
@@ -362,15 +361,17 @@ fun CustomerDetailScreen(
                             }
 
                             if (customer.collectToday || customer.collectDueDate != null) {
-                                val endOfTodayMs = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
-                                    set(java.util.Calendar.HOUR_OF_DAY, 23)
-                                    set(java.util.Calendar.MINUTE, 59)
-                                    set(java.util.Calendar.SECOND, 59)
-                                    set(java.util.Calendar.MILLISECOND, 999)
-                                }.timeInMillis
+                                val endOfTodayMs = remember {
+                                    Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                        set(Calendar.HOUR_OF_DAY, 23)
+                                        set(Calendar.MINUTE, 59)
+                                        set(Calendar.SECOND, 59)
+                                        set(Calendar.MILLISECOND, 999)
+                                    }.timeInMillis
+                                }
 
                                 val isPastOrToday = if (customer.collectDueDate != null) {
-                                    customer.collectDueDate!! <= endOfTodayMs
+                                    customer.collectDueDate <= endOfTodayMs
                                 } else {
                                     true
                                 }
@@ -382,13 +383,13 @@ fun CustomerDetailScreen(
                                     shape = RoundedCornerShape(4.dp),
                                     color = badgeBgColor
                                 ) {
-                                    val dateStr = if (customer.collectDueDate != null) {
-                                        val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
-                                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    val dateStr = remember(customer.collectDueDate, s.collectTodayBadge) {
+                                        val dueMs = customer.collectDueDate
+                                        if (dueMs != null) {
+                                            "DUE: " + LedgerDateFormatter.formatDateUtc(dueMs).uppercase(Locale.getDefault())
+                                        } else {
+                                            s.collectTodayBadge.uppercase(Locale.getDefault())
                                         }
-                                        "DUE: " + sdf.format(Date(customer.collectDueDate!!)).uppercase()
-                                    } else {
-                                        s.collectTodayBadge.uppercase()
                                     }
                                     Text(
                                         text = dateStr,
@@ -656,7 +657,7 @@ fun CustomerDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (galleryItems.isNotEmpty()) "${s.viewGallery} (${galleryItems.size})" else s.viewGallery,
+                                    text = if (galleryCount > 0) "${s.viewGallery} ($galleryCount)" else s.viewGallery,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = c.greenPrimary,
@@ -718,7 +719,17 @@ fun CustomerDetailScreen(
                 }
             }
 
-            if (pagedTransactions.itemCount == 0 && transactions.isEmpty()) {
+            val isInitialLoading = pagedTxTuples.loadState.refresh is LoadState.Loading && pagedTxTuples.itemCount == 0
+            if (isInitialLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = c.greenPrimary)
+                }
+            } else if (searchQuery.isBlank() && detailTotals.entryCount == 0 && pagedTxTuples.itemCount == 0) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -737,7 +748,7 @@ fun CustomerDetailScreen(
                         Text(s.noRecentEntriesHint, fontSize = 12.sp, color = c.textMuted)
                     }
                 }
-            } else if (searchQuery.isNotBlank() && filteredTransactions.isEmpty()) {
+            } else if (searchQuery.isNotBlank() && pagedTxTuples.itemCount == 0) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -756,37 +767,9 @@ fun CustomerDetailScreen(
                         Text("No entry found for '$searchQuery'", fontSize = 12.sp, color = c.textMuted)
                     }
                 }
-            } else if (searchQuery.isNotBlank()) {
-                LazyColumn(
-                    state = searchTxListState,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .nestedScroll(nestedScrollConnection)
-                ) {
-                    items(
-                        items = filteredTransactions,
-                        key = { it.id }
-                    ) { tx ->
-                        TransactionItemCard(
-                            transaction = tx,
-                            runningTotal = runningTotalsByTxId[tx.id],
-                            sdf = sdf,
-                            onEdit = { onEditEntryClick(tx) },
-                            onDelete = {
-                                selectedTxForDelete = tx
-                                showDeleteConfirmDialog = true
-                            },
-                            onImageClick = { clickedPath ->
-                                viewingImageTarget = tx.id to clickedPath
-                            }
-                        )
-                    }
-                }
             } else {
                 LazyColumn(
-                    state = txListState,
+                    state = if (searchQuery.isNotBlank()) searchTxListState else txListState,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
@@ -794,24 +777,52 @@ fun CustomerDetailScreen(
                         .nestedScroll(nestedScrollConnection)
                 ) {
                     items(
-                        count = pagedTransactions.itemCount,
-                        key = pagedTransactions.itemKey { it.id }
+                        count = pagedTxTuples.itemCount,
+                        key = pagedTxTuples.itemKey { it.id },
+                        contentType = pagedTxTuples.itemContentType { "tx_row" }
                     ) { index ->
-                        val tx = pagedTransactions[index]
-                        if (tx != null) {
+                        val tuple = pagedTxTuples[index]
+                        if (tuple != null) {
+                            val tx = remember(tuple) { tuple.toTransactionEntity() }
                             TransactionItemCard(
                                 transaction = tx,
-                                runningTotal = runningTotalsByTxId[tx.id],
-                                sdf = sdf,
+                                runningTotal = tuple.runningTotal,
                                 onEdit = { onEditEntryClick(tx) },
                                 onDelete = {
                                     selectedTxForDelete = tx
                                     showDeleteConfirmDialog = true
                                 },
                                 onImageClick = { clickedPath ->
-                                    viewingImageTarget = tx.id to clickedPath
+                                    scope.launch {
+                                        val loaded = viewModel.loadCustomerGalleryItems(customer.id)
+                                        if (loaded.isNotEmpty()) {
+                                            val matchIdx = loaded.indexOfFirst {
+                                                it.transaction.id == tx.id && it.imagePath == clickedPath
+                                            }
+                                            viewerItems = loaded
+                                            viewerInitialIndex = if (matchIdx >= 0) matchIdx else 0
+                                            viewingImageTarget = tx.id to clickedPath
+                                        }
+                                    }
                                 }
                             )
+                        }
+                    }
+
+                    if (pagedTxTuples.loadState.append is LoadState.Loading) {
+                        item(key = "tx_append_loading", contentType = "loading_spinner") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.dp,
+                                    color = c.greenPrimary
+                                )
+                            }
                         }
                     }
                 }
@@ -820,18 +831,22 @@ fun CustomerDetailScreen(
     }
 
     // Full-Screen Paging Image Viewer (opened when tapping any entry photo pill)
-    if (viewingImageTarget != null && galleryItems.isNotEmpty()) {
-        val target = viewingImageTarget!!
-        val startIndex = galleryItems.indexOfFirst {
-            it.transaction.id == target.first && it.imagePath == target.second
-        }.let { if (it >= 0) it else 0 }
-
+    if (viewingImageTarget != null && viewerItems.isNotEmpty()) {
         FullScreenImageViewer(
-            items = galleryItems,
-            initialIndex = startIndex,
-            onDismiss = { viewingImageTarget = null },
+            items = viewerItems,
+            initialIndex = viewerInitialIndex.coerceIn(0, viewerItems.lastIndex),
+            onDismiss = {
+                viewingImageTarget = null
+                viewerItems = emptyList()
+            },
             onDeleteImage = { tx, imagePath ->
                 viewModel.removeTransactionImage(tx, imagePath)
+                viewerItems = viewerItems.filterNot {
+                    it.transaction.id == tx.id && it.imagePath == imagePath
+                }
+                if (viewerItems.isEmpty()) {
+                    viewingImageTarget = null
+                }
             }
         )
     }
@@ -841,7 +856,8 @@ fun CustomerDetailScreen(
         Surface(modifier = Modifier.fillMaxSize()) {
             CustomerGalleryScreen(
                 customer = customer,
-                transactions = transactions,
+                viewModel = viewModel,
+                photoCount = galleryCount,
                 onBackClick = { showGalleryOverlay = false },
                 onDeleteImage = { tx, imagePath ->
                     viewModel.removeTransactionImage(tx, imagePath)
@@ -926,7 +942,8 @@ fun CustomerDetailScreen(
     if (showPdfExportSheet) {
         CustomerPdfExportSheet(
             customer = customer,
-            transactions = transactions,
+            viewModel = viewModel,
+            totalEntryCount = detailTotals.entryCount,
             onDismiss = { showPdfExportSheet = false }
         )
     }
@@ -936,7 +953,7 @@ fun CustomerDetailScreen(
 fun TransactionItemCard(
     transaction: TransactionEntity,
     runningTotal: Double? = null,
-    sdf: SimpleDateFormat,
+    sdf: SimpleDateFormat? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onImageClick: (String) -> Unit
@@ -944,6 +961,12 @@ fun TransactionItemCard(
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val isPaid = transaction.transactionType == "I_PAID"
+    val formattedDate = remember(transaction.dateTimestamp, sdf) {
+        sdf?.format(Date(transaction.dateTimestamp)) ?: LedgerDateFormatter.formatDateTimeWithYear(transaction.dateTimestamp)
+    }
+    val formattedTxAmount = remember(transaction.amount) {
+        String.format("₹%,.2f", transaction.amount)
+    }
 
     Card(
         shape = RoundedCornerShape(12.dp),
@@ -990,7 +1013,7 @@ fun TransactionItemCard(
                     )
 
                     Text(
-                        text = String.format("₹%,.2f", transaction.amount),
+                        text = formattedTxAmount,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isPaid) c.redDebit else c.greenPrimary
@@ -1016,7 +1039,7 @@ fun TransactionItemCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${sdf.format(Date(transaction.dateTimestamp))} • ${transaction.paymentMode}",
+                        text = "$formattedDate • ${transaction.paymentMode}",
                         fontSize = 10.sp,
                         color = c.textMuted,
                         maxLines = 1,
@@ -1059,14 +1082,20 @@ fun TransactionItemCard(
 
                 // Dedicated Row for attached photo pills (handles >2 images cleanly without distorting layout)
                 if (!transaction.attachmentPath.isNullOrBlank()) {
-                    val images = transaction.attachmentPath.split("|").filter { it.isNotBlank() }
+                    val images = remember(transaction.attachmentPath) {
+                        transaction.attachmentPath.split("|").filter { it.isNotBlank() }
+                    }
                     if (images.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            itemsIndexed(images) { idx, imgUri ->
+                            itemsIndexed(
+                                items = images,
+                                key = { idx, _ -> "${transaction.id}_$idx" },
+                                contentType = { _, _ -> "photo_pill" }
+                            ) { idx, imgUri ->
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = c.greenTint,
@@ -1135,10 +1164,12 @@ typealias PdfDateFilterMode = com.example.utils.PdfDateFilterMode
 @Composable
 fun CustomerPdfExportSheet(
     customer: CustomerEntity,
-    transactions: List<TransactionEntity>,
+    viewModel: DailyExpenseViewModel,
+    totalEntryCount: Int,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val calNow = remember { Calendar.getInstance() }
 
     var filterMode by remember { mutableStateOf(PdfDateFilterMode.ALL) }
@@ -1179,17 +1210,19 @@ fun CustomerPdfExportSheet(
     val shortMonthNames = remember {
         listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     }
-    val availableYears = remember(transactions) {
+    var availableYears by remember {
         val currentYr = calNow.get(Calendar.YEAR)
-        val txYears = transactions.map { tx ->
-            Calendar.getInstance().apply { timeInMillis = tx.dateTimestamp }.get(Calendar.YEAR)
-        }
+        val minYr = minOf(2022, currentYr - 2)
+        val maxYr = maxOf(2030, currentYr + 2)
+        mutableStateOf((minYr..maxYr).toList())
+    }
+    LaunchedEffect(customer.id) {
+        val txYears = viewModel.getCustomerTransactionYears(customer.id)
+        val currentYr = calNow.get(Calendar.YEAR)
         val minYr = minOf(2022, txYears.minOrNull() ?: currentYr, currentYr - 2)
         val maxYr = maxOf(2030, txYears.maxOrNull() ?: currentYr, currentYr + 2)
-        (minYr..maxYr).toList()
+        availableYears = (minYr..maxYr).toList()
     }
-
-    val sdfDay = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     // Start Date Picker Dialog
     val startDatePickerDialog = remember(startDateMillis) {
@@ -1257,18 +1290,22 @@ fun CustomerPdfExportSheet(
         )
     }
 
-    // Compute Filtered Transactions & Period Label
-    val filteredResult = remember(
+    var periodLabel by remember { mutableStateOf("All Available Dates") }
+    var periodTotals by remember { mutableStateOf(CustomerDetailTotalsTuple(0.0, 0.0, totalEntryCount)) }
+    var isExporting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        customer.id,
+        totalEntryCount,
         filterMode,
         selectedMonth,
         selectedMonthYear,
         selectedYearOnly,
         startDateMillis,
-        endDateMillis,
-        transactions
+        endDateMillis
     ) {
-        com.example.utils.PdfReportExporter.filterTransactionsForPeriod(
-            transactions = transactions,
+        val preview = viewModel.computeCustomerPdfPeriodPreview(
+            customerId = customer.id,
             filterMode = filterMode,
             selectedMonth = selectedMonth,
             selectedMonthYear = selectedMonthYear,
@@ -1276,44 +1313,58 @@ fun CustomerPdfExportSheet(
             startDateMillis = startDateMillis,
             endDateMillis = endDateMillis
         )
+        periodLabel = preview.first
+        periodTotals = preview.second
     }
-    val filteredTransactions = filteredResult.transactions
-    val periodLabel = filteredResult.periodLabel
 
-    val filteredReceived = filteredTransactions.filter { it.transactionType == "I_RECEIVED" }.sumOf { it.amount }
-    val filteredPaid = filteredTransactions.filter { it.transactionType == "I_PAID" }.sumOf { it.amount }
+    val filteredEntryCount = periodTotals.entryCount
+    val filteredReceived = periodTotals.totalReceived
+    val filteredPaid = periodTotals.totalPaid
     val filteredBalance = filteredPaid - filteredReceived
     val isDeductionCustomer = customer.name.contains("Deduction", ignoreCase = true)
 
     fun exportPdf() {
-        if (filteredTransactions.isEmpty()) {
+        if (isExporting) return
+        if (filteredEntryCount == 0) {
             Toast.makeText(context, "No data available for the selected period", Toast.LENGTH_SHORT).show()
             return
         }
-        try {
-            val pdfFile = com.example.utils.PdfReportExporter.generateCustomerLedgerPdf(
-                context = context,
-                customerName = customer.name,
-                mobileNumber = if (customer.mobileNumber.isNotBlank()) customer.mobileNumber else null,
-                transactions = filteredTransactions,
-                periodLabel = periodLabel
-            )
-            val pdfUri = androidx.core.content.FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                pdfFile
-            )
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, pdfUri)
-                putExtra(Intent.EXTRA_SUBJECT, "Customer Ledger Report ($periodLabel) - ${customer.name}")
-                putExtra(Intent.EXTRA_TEXT, "Daily Expense & Ledger – Customer Report for ${customer.name} ($periodLabel)")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        isExporting = true
+        scope.launch {
+            try {
+                val pdfFile = viewModel.exportCustomerPdf(
+                    context = context,
+                    customer = customer,
+                    filterMode = filterMode,
+                    selectedMonth = selectedMonth,
+                    selectedMonthYear = selectedMonthYear,
+                    selectedYearOnly = selectedYearOnly,
+                    startDateMillis = startDateMillis,
+                    endDateMillis = endDateMillis
+                )
+                isExporting = false
+                if (pdfFile == null) {
+                    Toast.makeText(context, "No data available for the selected period", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val pdfUri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    pdfFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, pdfUri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Customer Ledger Report ($periodLabel) - ${customer.name}")
+                    putExtra(Intent.EXTRA_TEXT, "Daily Expense & Ledger – Customer Report for ${customer.name} ($periodLabel)")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Export PDF Report"))
+                onDismiss()
+            } catch (e: Exception) {
+                isExporting = false
+                Toast.makeText(context, "Error generating PDF: ${e.message}", Toast.LENGTH_SHORT).show()
             }
-            context.startActivity(Intent.createChooser(shareIntent, "Export PDF Report"))
-            onDismiss()
-        } catch (e: Exception) {
-            Toast.makeText(context, "Error generating PDF: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1386,7 +1437,11 @@ fun CustomerPdfExportSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(PdfDateFilterMode.values()) { mode ->
+                items(
+                    items = PdfDateFilterMode.values().toList(),
+                    key = { it.name },
+                    contentType = { "pdf_filter_chip" }
+                ) { mode ->
                     val isSelected = filterMode == mode
                     FilterChip(
                         selected = isSelected,
@@ -1454,7 +1509,7 @@ fun CustomerPdfExportSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Exporting all ${transactions.size} available transactions recorded for ${customer.name}.",
+                                text = "Exporting all $totalEntryCount available transactions recorded for ${customer.name}.",
                                 fontSize = 12.sp,
                                 color = c.textSecondary
                             )
@@ -1556,7 +1611,11 @@ fun CustomerPdfExportSheet(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                items(availableYears) { yr ->
+                                items(
+                                    items = availableYears,
+                                    key = { it },
+                                    contentType = { "year_chip" }
+                                ) { yr ->
                                     val isYrSelected = selectedMonthYear == yr
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
@@ -1623,7 +1682,11 @@ fun CustomerPdfExportSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(availableYears) { yr ->
+                                items(
+                                    items = availableYears,
+                                    key = { it },
+                                    contentType = { "year_only_chip" }
+                                ) { yr ->
                                     val isYrSelected = selectedYearOnly == yr
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
@@ -1673,7 +1736,11 @@ fun CustomerPdfExportSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 val presets = listOf("Today", "Yesterday", "Last 7 Days", "Last 30 Days", "This Month")
-                                items(presets) { preset ->
+                                items(
+                                    items = presets,
+                                    key = { it },
+                                    contentType = { "preset_chip" }
+                                ) { preset ->
                                     val isSelected = selectedPreset == preset
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
@@ -1807,7 +1874,7 @@ fun CustomerPdfExportSheet(
                                             Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.blueAccent)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = sdfDay.format(Date(startDateMillis)),
+                                                text = LedgerDateFormatter.formatDateWithYear(startDateMillis),
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = c.textPrimary
@@ -1832,7 +1899,7 @@ fun CustomerPdfExportSheet(
                                             Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.blueAccent)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = sdfDay.format(Date(endDateMillis)),
+                                                text = LedgerDateFormatter.formatDateWithYear(endDateMillis),
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = c.textPrimary
@@ -1852,11 +1919,11 @@ fun CustomerPdfExportSheet(
             Card(
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (filteredTransactions.isEmpty()) c.amberTint else c.surfaceSubtle
+                    containerColor = if (filteredEntryCount == 0) c.amberTint else c.surfaceSubtle
                 ),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (filteredTransactions.isEmpty()) c.amberBorder else c.border
+                    if (filteredEntryCount == 0) c.amberBorder else c.border
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1875,19 +1942,19 @@ fun CustomerPdfExportSheet(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (filteredTransactions.isEmpty()) c.amberTint else c.cardElevated
+                            color = if (filteredEntryCount == 0) c.amberTint else c.cardElevated
                         ) {
                             Text(
-                                text = "${filteredTransactions.size} entries",
+                                text = "$filteredEntryCount entries",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (filteredTransactions.isEmpty()) c.amberAccent else c.textSecondary,
+                                color = if (filteredEntryCount == 0) c.amberAccent else c.textSecondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
 
-                    if (filteredTransactions.isEmpty()) {
+                    if (filteredEntryCount == 0) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -1974,21 +2041,30 @@ fun CustomerPdfExportSheet(
 
                 Button(
                     onClick = { exportPdf() },
+                    enabled = !isExporting,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
                     modifier = Modifier
                         .weight(2f)
                         .height(46.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.FileDownload,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White
-                    )
+                    if (isExporting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.FileDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = Color.White
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (filteredTransactions.isEmpty()) "Export PDF (0 entries)" else "${s.exportPdf} (${filteredTransactions.size})",
+                        text = if (isExporting) "Generating PDF..." else if (filteredEntryCount == 0) "Export PDF (0 entries)" else "${s.exportPdf} ($filteredEntryCount)",
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )

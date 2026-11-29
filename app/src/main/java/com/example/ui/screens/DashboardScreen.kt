@@ -5,9 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,13 +29,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
+import coil.request.ImageRequest
 import com.example.data.CustomerEntity
 import com.example.ui.CustomerBalanceSummary
-import com.example.ui.CustomerFilter
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.theme.*
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
-import java.text.SimpleDateFormat
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -50,16 +52,14 @@ fun DashboardScreen(
     onEditCustomerClick: (CustomerEntity) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenGoogleDriveSettings: () -> Unit = onOpenSettings,
-    onOpenFirebaseSettings: () -> Unit = onOpenSettings,
     onOpenMenu: (() -> Unit)? = null
 ) {
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
-    val filteredSummaries by viewModel.filteredCustomerSummaries.collectAsStateWithLifecycle()
+    val customerPagingItems = viewModel.customerSummariesPagedFlow.collectAsLazyPagingItems()
     val searchQuery by viewModel.customerSearchQuery.collectAsStateWithLifecycle()
     val backupStatus by viewModel.backupStatus.collectAsStateWithLifecycle()
-    val firebaseBackupStatus by viewModel.firebaseBackupStatus.collectAsStateWithLifecycle()
     val showDashboardBackupAlert by viewModel.showDashboardBackupAlert.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val userProfile by authViewModel?.userProfile?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
@@ -92,11 +92,21 @@ fun DashboardScreen(
     var customerToDelete by remember { mutableStateOf<CustomerEntity?>(null) }
 
     val customerListState = rememberLazyListState()
-    val topCustomerId = remember(filteredSummaries) { filteredSummaries.firstOrNull()?.customer?.id }
-    LaunchedEffect(topCustomerId, filteredSummaries.size) {
-        if (filteredSummaries.isNotEmpty()) {
+    val topCustomerId by remember {
+        derivedStateOf {
+            if (customerPagingItems.itemCount > 0) customerPagingItems.peek(0)?.customer?.id else null
+        }
+    }
+    var lastTopCustomerId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(topCustomerId) {
+        if (topCustomerId != null &&
+            lastTopCustomerId != null &&
+            topCustomerId != lastTopCustomerId &&
+            !customerListState.isScrollInProgress
+        ) {
             customerListState.animateScrollToItem(0)
         }
+        lastTopCustomerId = topCustomerId
     }
 
     var isHeaderExpanded by remember { mutableStateOf(true) }
@@ -199,9 +209,17 @@ fun DashboardScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             if (!userProfile?.profileImageUri.isNullOrBlank()) {
+                                val context = LocalContext.current
                                 val imgUri = userProfile?.profileImageUri!!
+                                val avatarRequest = remember(imgUri) {
+                                    ImageRequest.Builder(context)
+                                        .data(if (imgUri.startsWith("/")) java.io.File(imgUri) else imgUri)
+                                        .size(128)
+                                        .crossfade(true)
+                                        .build()
+                                }
                                 coil.compose.AsyncImage(
-                                    model = if (imgUri.startsWith("/")) java.io.File(imgUri) else imgUri,
+                                    model = avatarRequest,
                                     contentDescription = "Profile Photo",
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
@@ -447,7 +465,7 @@ fun DashboardScreen(
                     }
 
                     // Prominent Backup Status Widget driven strictly by live state:
-                    // showAlert = !googleConnected || !firebaseConnected || pendingCount > 0
+                    // showAlert = !driveConnected || pendingCount > 0
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showDashboardBackupAlert,
                         enter = expandVertically() + fadeIn(),
@@ -455,12 +473,9 @@ fun DashboardScreen(
                     ) {
                         BackupStatusWidget(
                             backupStatus = backupStatus,
-                            firebaseBackupStatus = firebaseBackupStatus,
                             pendingSyncCount = pendingSyncCount,
                             onSyncNow = { viewModel.triggerDriveAutoBackupNow() },
-                            onSyncFirebaseNow = { viewModel.syncFirebaseBackupNow() },
                             onOpenSettings = onOpenGoogleDriveSettings,
-                            onOpenFirebaseSettings = onOpenFirebaseSettings,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -535,7 +550,15 @@ fun DashboardScreen(
                         )
                     }
                 ) {
-                    if (filteredSummaries.isEmpty()) {
+                    val refreshState = customerPagingItems.loadState.refresh
+                    if (refreshState is LoadState.Loading && customerPagingItems.itemCount == 0) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = c.greenPrimary)
+                        }
+                    } else if (customerPagingItems.itemCount == 0) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -572,17 +595,40 @@ fun DashboardScreen(
                                 .fillMaxSize()
                                 .nestedScroll(nestedScrollConnection)
                         ) {
-                            itemsIndexed(filteredSummaries, key = { _, item -> item.customer.id }) { index, summary ->
-                                Column {
-                                    CustomerCardItem(
-                                        summary = summary,
-                                        onClick = { onCustomerClick(summary.customer) }
-                                    )
+                            items(
+                                count = customerPagingItems.itemCount,
+                                key = customerPagingItems.itemKey { it.customer.id },
+                                contentType = customerPagingItems.itemContentType { "customer_card" }
+                            ) { index ->
+                                val summary = customerPagingItems[index]
+                                if (summary != null) {
+                                    Column {
+                                        CustomerCardItem(
+                                            summary = summary,
+                                            onClick = { onCustomerClick(summary.customer) }
+                                        )
 
-                                    if (index < filteredSummaries.lastIndex) {
-                                        HorizontalDivider(
-                                            thickness = 1.dp,
-                                            color = c.divider
+                                        if (index < customerPagingItems.itemCount - 1) {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = c.divider
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (customerPagingItems.loadState.append is LoadState.Loading) {
+                                item(key = "append_loading", contentType = "loading_indicator") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = c.greenPrimary
                                         )
                                     }
                                 }
@@ -747,34 +793,31 @@ fun CustomerCardItem(
                         )
 
                         if (customer.collectToday || customer.collectDueDate != null) {
-                            val endOfTodayMs = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
-                                set(java.util.Calendar.HOUR_OF_DAY, 23)
-                                set(java.util.Calendar.MINUTE, 59)
-                                set(java.util.Calendar.SECOND, 59)
-                                set(java.util.Calendar.MILLISECOND, 999)
-                            }.timeInMillis
-
-                            val isPastOrToday = if (customer.collectDueDate != null) {
-                                customer.collectDueDate!! <= endOfTodayMs
-                            } else {
-                                true
+                            val endOfTodayMs = remember {
+                                Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                    set(Calendar.HOUR_OF_DAY, 23)
+                                    set(Calendar.MINUTE, 59)
+                                    set(Calendar.SECOND, 59)
+                                    set(Calendar.MILLISECOND, 999)
+                                }.timeInMillis
                             }
 
+                            val dueDate = customer.collectDueDate
+                            val isPastOrToday = dueDate == null || dueDate <= endOfTodayMs
                             val badgeBgColor = if (isPastOrToday) c.redTint else c.greenTint
                             val badgeTextColor = if (isPastOrToday) c.redDebit else c.greenPrimary
+                            val badgeText = remember(dueDate, s.collectTodayBadge) {
+                                if (dueDate != null) {
+                                    "DUE: " + LedgerDateFormatter.formatDateUtc(dueDate).uppercase()
+                                } else {
+                                    s.collectTodayBadge.uppercase()
+                                }
+                            }
 
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = badgeBgColor
                             ) {
-                                val badgeText = if (customer.collectDueDate != null) {
-                                    val sdfBadge = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
-                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                    }
-                                    "DUE: " + sdfBadge.format(Date(customer.collectDueDate!!)).uppercase()
-                                } else {
-                                    s.collectTodayBadge.uppercase()
-                                }
                                 Text(
                                     text = badgeText,
                                     fontSize = 8.sp,
@@ -858,13 +901,10 @@ private data class BackupDisplayData(
 @Composable
 fun BackupStatusWidget(
     backupStatus: com.example.utils.DriveBackupStatus,
-    firebaseBackupStatus: com.example.utils.FirebaseBackupStatus = com.example.utils.FirebaseBackupStatus(),
     pendingSyncCount: Int = 0,
     onSyncNow: () -> Unit,
-    onSyncFirebaseNow: () -> Unit = {},
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-    onOpenFirebaseSettings: () -> Unit = onOpenSettings
+    modifier: Modifier = Modifier
 ) {
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
@@ -933,19 +973,10 @@ fun BackupStatusWidget(
         }
     }
 
-    val firebaseBadgeText = when {
-        pendingSyncCount > 0 && firebaseBackupStatus.state == com.example.utils.BackupState.SUCCESS -> "QUEUED ($pendingSyncCount)"
-        firebaseBackupStatus.state == com.example.utils.BackupState.SUCCESS -> "CLOUD SYNCED"
-        firebaseBackupStatus.state == com.example.utils.BackupState.PENDING_OFFLINE -> "QUEUED"
-        firebaseBackupStatus.state == com.example.utils.BackupState.FAILED -> "RETRY"
-        firebaseBackupStatus.state == com.example.utils.BackupState.IN_PROGRESS -> "SYNCING"
-        else -> "SIGN IN"
-    }
-
     val driveBadgeText = when {
-        pendingSyncCount > 0 && backupStatus.state == com.example.utils.BackupState.SUCCESS -> "QUEUED ($pendingSyncCount)"
+        pendingSyncCount > 0 && backupStatus.state == com.example.utils.BackupState.SUCCESS -> "PENDING ($pendingSyncCount)"
         backupStatus.state == com.example.utils.BackupState.SUCCESS -> "DRIVE CONNECTED"
-        backupStatus.state == com.example.utils.BackupState.PENDING_OFFLINE -> "QUEUED"
+        backupStatus.state == com.example.utils.BackupState.PENDING_OFFLINE -> if (pendingSyncCount > 0) "PENDING ($pendingSyncCount)" else "PENDING"
         backupStatus.state == com.example.utils.BackupState.FAILED -> "FAILED"
         backupStatus.state == com.example.utils.BackupState.IN_PROGRESS -> "SYNCING"
         else -> "CONNECT"
@@ -1006,103 +1037,41 @@ fun BackupStatusWidget(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = driveDisplayData.iconColor.copy(alpha = 0.14f)
+                val isEncrypted by com.example.security.SecurityVault.protectionConfiguredFlow.collectAsStateWithLifecycle()
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = driveBadgeText,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = driveDisplayData.iconColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            HorizontalDivider(color = driveDisplayData.borderColor.copy(alpha = 0.7f))
-
-            // 2. Firebase Cloud Backup Row (Completely separate status & action)
-            val fbColor = when (firebaseBackupStatus.state) {
-                com.example.utils.BackupState.SUCCESS -> c.greenPrimary
-                com.example.utils.BackupState.PENDING_OFFLINE -> c.amberAccent
-                com.example.utils.BackupState.FAILED -> c.redDebit
-                com.example.utils.BackupState.IN_PROGRESS -> c.blueAccent
-                com.example.utils.BackupState.NOT_CONFIGURED -> c.textMuted
-            }
-            val fbSubtitle = when (firebaseBackupStatus.state) {
-                com.example.utils.BackupState.NOT_CONFIGURED -> s.firebaseBackupSubtitleSignedOut
-                com.example.utils.BackupState.IN_PROGRESS -> "Syncing encrypted chunks to Firebase..."
-                com.example.utils.BackupState.PENDING_OFFLINE -> "Offline • Queued for cloud sync"
-                com.example.utils.BackupState.FAILED -> firebaseBackupStatus.errorMessage ?: "Tap to retry Firebase backup"
-                com.example.utils.BackupState.SUCCESS -> {
-                    val timePart = firebaseBackupStatus.lastBackupFormatted ?: "Ready"
-                    "$timePart • ${firebaseBackupStatus.snapshotCount} snapshot(s)"
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (firebaseBackupStatus.state == com.example.utils.BackupState.NOT_CONFIGURED) {
-                            onOpenFirebaseSettings()
-                        } else {
-                            onSyncFirebaseNow()
+                    if (isEncrypted) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = c.greenPrimary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = s.encryptedBadge,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = c.greenPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                            )
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (firebaseBackupStatus.state == com.example.utils.BackupState.IN_PROGRESS) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = fbColor
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Backup,
-                        contentDescription = "Firebase Backup Status",
-                        tint = fbColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = s.firebaseBackupTitle,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = fbSubtitle,
-                        fontSize = 9.5.sp,
-                        color = c.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = fbColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = firebaseBadgeText,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = fbColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = driveDisplayData.iconColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = driveBadgeText,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = driveDisplayData.iconColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }

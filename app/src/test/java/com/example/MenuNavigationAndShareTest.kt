@@ -15,8 +15,8 @@ import com.example.data.CustomerEntity
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.settings.FirebaseBackupSettingsSubScreen
 import com.example.ui.screens.settings.ImportExportSettingsSubScreen
+import com.example.ui.screens.settings.LocalBackupSettingsSubScreen
 import com.example.ui.screens.settings.NotificationsSettingsSubScreen
 import com.example.ui.screens.settings.SettingsRoute
 import com.example.ui.screens.settings.ShareSettingsSubScreen
@@ -109,7 +109,7 @@ class MenuNavigationAndShareTest {
         }
 
         composeTestRule.onNodeWithText("Multi-PDF Import & Statement Export").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Dual 7-Day Cloud Backups & App Lock").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("7-Day Local & Google Drive Backups + App Lock").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Monthly Expenses & Receipt Gallery").performScrollTo().assertIsDisplayed()
     }
 
@@ -152,6 +152,8 @@ class MenuNavigationAndShareTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("switch_auto_due_sms").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("switch_auto_due_sms").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("due_customer_row_$withDueId").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("due_customer_row_$noDueId").assertDoesNotExist()
         composeTestRule.onNodeWithTag("customer_due_reminder_switch_$withDueId").assertIsNotEnabled()
@@ -161,28 +163,50 @@ class MenuNavigationAndShareTest {
     }
 
     @Test
-    fun firebaseBackupSettings_showsLocalBackupCard_andImportExportHidesRollingCard() {
+    fun settingsHub_hidesFirebaseAndGoogleAccountMenus() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val authVm = AuthViewModel(app)
+
+        composeTestRule.setContent {
+            DailyExpenseTheme {
+                SettingsScreen(
+                    authViewModel = authVm,
+                    dailyExpenseViewModel = null,
+                    onLogout = {},
+                    onBackClick = {}
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("settings_menu_google_drive").assertExists()
+        composeTestRule.onNodeWithTag("settings_menu_local_backup").assertExists()
+        composeTestRule.onNodeWithTag("settings_menu_import_export").assertExists()
+        composeTestRule.onNodeWithTag("settings_menu_firebase_backup").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_menu_google_account").assertDoesNotExist()
+    }
+
+    @Test
+    fun localBackupSettings_shows7DayLocalBackupCard() {
         val app: Application = ApplicationProvider.getApplicationContext()
         val authVm = AuthViewModel(app)
         val ledgerVm = DailyExpenseViewModel(app)
 
         composeTestRule.setContent {
             DailyExpenseTheme {
-                FirebaseBackupSettingsSubScreen(
+                LocalBackupSettingsSubScreen(
                     authViewModel = authVm,
                     dailyExpenseViewModel = ledgerVm,
-                    onNavigateToGoogleAccount = {},
                     onBack = {}
                 )
             }
         }
         composeTestRule.onNodeWithTag("local_backup_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("EVERY 7 DAYS • MAX 7").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("last_local_backup_date_text").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("local_backup_now_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun importExportSettings_keepsManualExportImportAndPdfOnly() {
+    fun importExportSettings_showsManualImportExportWithoutLocalBackupCard() {
         val app: Application = ApplicationProvider.getApplicationContext()
         val authVm = AuthViewModel(app)
         val ledgerVm = DailyExpenseViewModel(app)
@@ -196,8 +220,8 @@ class MenuNavigationAndShareTest {
                 )
             }
         }
+        composeTestRule.onNodeWithTag("local_backup_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("export_local_json_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("import_customer_pdf_button").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("LOCAL DAILY BACKUPS").assertDoesNotExist()
     }
 }

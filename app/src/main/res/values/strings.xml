@@ -1,3 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Daily Expense &amp; Ledger</string>
+
+    <!-- H1: Startup Trust Screen -->
+    <string name="trust_title">Your data is safe and private</string>
+    <string name="trust_subtitle">Offline-first ledger built for reliability</string>
+    <string name="trust_tap_continue">Tap to continue</string>
+    <string name="trust_continuing_in">Opening in %1$ds</string>
+    <string name="trust_shield_desc">Security protection shield</string>
+    <string name="trust_2fa_title">Two-factor protection</string>
+    <string name="trust_2fa_active">Google account and your Backup PIN are active</string>
+    <string name="trust_2fa_off">Turn on two-factor backup protection in Settings</string>
+    <string name="trust_enc_title">Encrypted backups (AES-256)</string>
+    <string name="trust_enc_active">AES-256 encryption is active — only you hold the key</string>
+    <string name="trust_enc_off">Turn on AES-256 backup encryption in Settings</string>
+    <string name="trust_lock_title">App lock protection</string>
+    <string name="trust_lock_active">Device biometrics or PIN lock is guarding this ledger</string>
+    <string name="trust_lock_off">Turn on App Lock or 4-digit PIN in Settings</string>
+    <string name="trust_backup_title_cloud">Cloud &amp; 7-day local backup</string>
+    <string name="trust_backup_active_cloud">Google Drive sync and 7-day local backups are active</string>
+    <string name="trust_backup_title_local">7-day local backup</string>
+    <string name="trust_backup_active_local">Rolling 7-day local backups are on; connect Drive in Settings</string>
+
+    <!-- H2 & H3: Settings Hub Entries -->
+    <string name="settings_help_faq_title">Help &amp; FAQ</string>
+    <string name="settings_help_faq_subtitle">Search answers, backup recovery &amp; offline guide</string>
+    <string name="settings_app_features_title">App Features</string>
+    <string name="settings_app_features_subtitle">Explore everything in the app &amp; jump straight there</string>
+    <string name="drawer_faq_and_features">FAQ &amp; FEATURES</string>
+
+    <!-- H2: Help & FAQ Screen -->
+    <string name="help_faq_search_placeholder">Search help</string>
+    <string name="help_faq_no_results">No results</string>
+    <string name="help_faq_no_results_hint">Try keywords like backup, PIN, PDF, search, or restore</string>
+    <string name="help_faq_still_need_title">Still need help?</string>
+    <string name="help_faq_still_need_desc">Share these safe app details if you ask for support. No customer or ledger data is included.</string>
+    <string name="help_faq_copy_info">Copy app info</string>
+    <string name="help_faq_copied_toast">App details copied</string>
+    <string name="help_faq_expand_category">Expand category</string>
+    <string name="help_faq_collapse_category">Collapse category</string>
+
+    <!-- H2: 18 Required FAQ Categories -->
+    <string name="faq_cat_getting_started">Getting started</string>
+    <string name="faq_cat_customers">Customers</string>
+    <string name="faq_cat_entries">Entries and transactions</string>
+    <string name="faq_cat_running_total">Running total</string>
+    <string name="faq_cat_search">Search</string>
+    <string name="faq_cat_due_dates">Due dates and reminders</string>
+    <string name="faq_cat_images">Images and gallery</string>
+    <string name="faq_cat_summary">Summary and graphs</string>
+    <string name="faq_cat_pdf">PDF import and export</string>
+    <string name="faq_cat_backup">Backup</string>
+    <string name="faq_cat_restore">Restore and new phone</string>
+    <string name="faq_cat_security_2fa">Security and two-factor protection</string>
+    <string name="faq_cat_app_lock">App lock</string>
+    <string name="faq_cat_profile">Profile</string>
+    <string name="faq_cat_settings">Settings</string>
+    <string name="faq_cat_speed">Speed and large data</string>
+    <string name="faq_cat_updating">Updating the app</string>
+    <string name="faq_cat_troubleshooting">Troubleshooting</string>
+
+    <!-- H2: FAQ Q&As -->
+    <!-- 1. Getting started -->
+    <string name="faq_q_gs_start">How do I start using the ledger?</string>
+    <string name="faq_a_gs_start">Add a customer from the Home Dashboard or Customer List using the + button, then record I Paid (You Gave) or I Received (You Got) entries. All entries work offline on your phone.</string>
+    <string name="faq_q_gs_welcome">What is the first-launch Welcome &amp; Secure screen?</string>
+    <string name="faq_a_gs_welcome">On a brand-new empty install, you can sign in with Google to check for older cloud backups or turn on 2-step encrypted backups right away. Existing users upgrading the app never see this blocker screen.</string>
+
+    <!-- 2. Customers -->
+    <string name="faq_q_cust_manage">How do I add, edit, or sort customers?</string>
+    <string name="faq_a_cust_manage">Open Customer Ledger from the drawer or dashboard to add customers with name, mobile number, address, notes, and photo. You can sort by Recent, Name, High Balance, or Due Today.</string>
+    <string name="faq_q_cust_delete">What happens when I edit or delete a customer?</string>
+    <string name="faq_a_cust_delete">Editing updates customer details without touching their transactions. Deleting a customer asks for confirmation first and removes that customer\'s entries permanently unless restored from a backup.</string>
+    <string name="faq_q_cust_deduction">How does adding \"Deduction\" in a customer name work?</string>
+    <string name="faq_a_cust_deduction">If you include the word \"Deduction\" in any customer\'s name (for example, \"Shop Deduction\" or \"October 2025 Deduction\"), that customer is automatically counted as an Expense Account instead of Receivable or Payable. Its balance appears in red as Total Expense across Customer List, Customer Details, Dashboard Summary, and PDF statements.</string>
+
+    <!-- 3. Entries and transactions -->
+    <string name="faq_q_tx_add">What is the difference between I Paid and I Received?</string>
+    <string name="faq_a_tx_add">Use I Paid (You Gave) when you give money or goods on credit (increases amount you will collect). Use I Received (You Got) when a customer pays you back.</string>
+    <string name="faq_q_tx_edit">Can I edit, filter, or attach bills to an entry?</string>
+    <string name="faq_a_tx_edit">Yes. Tap any transaction in Customer Details to edit amount, date, payment mode (Cash, UPI, Bank, Card), category, comment, or receipt image. Monthly business expenses are tracked separately in Monthly Expenses.</string>
+
+    <!-- 4. Running total -->
+    <string name="faq_q_rt_how">How is the running balance calculated?</string>
+    <string name="faq_a_rt_how">Each transaction row displays the exact balance right after that entry, computed directly from SQLite window totals ordered by date and ID so balances stay accurate across edits and deletes.</string>
+
+    <!-- 5. Search -->
+    <string name="faq_q_search_how">Where can I search for customers or entries?</string>
+    <string name="faq_a_search_how">Use the Dashboard search bar to search across customers, transactions, and monthly expenses together, or use the dedicated search bars inside Customer Ledger and Customer Details.</string>
+
+    <!-- 6. Due dates and reminders -->
+    <string name="faq_q_due_how">How do due dates and payment reminders work?</string>
+    <string name="faq_a_due_how">Set a collection due date on any customer card. Under Settings &gt; Notifications &amp; Alerts, choose your daily reminder time and turn individual customer reminders or due alerts on or off.</string>
+
+    <!-- 7. Images and gallery -->
+    <string name="faq_q_img_gallery">Where are receipt photos and customer images stored?</string>
+    <string name="faq_a_img_gallery">Photos are copied safely into private app storage and shown in the Customer Gallery inside Customer Details with zoomable full-screen viewing. Backups include both transaction and profile photos.</string>
+
+    <!-- 8. Summary and graphs -->
+    <string name="faq_q_sum_graphs">What do Financial Summary and Reports &amp; Analytics show?</string>
+    <string name="faq_a_sum_graphs">Open Settings &gt; Financial Summary or Reports &amp; Analytics in the drawer to inspect 7-day, 1-month, 6-month, 1-year, or custom date totals, payment mode breakdowns, cash-flow graphs, and due customers.</string>
+
+    <!-- 9. PDF import and export -->
+    <string name="faq_q_pdf_import">How do I import transactions from a PDF?</string>
+    <string name="faq_a_pdf_import">Open Customer Details or Settings &gt; Import / Export, tap Import PDF, pick one or more statement PDFs, review parsed dates and amounts in the preview screen, and confirm import.</string>
+    <string name="faq_q_pdf_duplicates">Why did an import or restore ask about duplicates?</string>
+    <string name="faq_a_pdf_duplicates">Before committing PDF imports or merging backups, the app checks matching dates, amounts, and descriptions so you can review or skip duplicates instead of doubling customer balances.</string>
+    <string name="faq_q_pdf_export">How do I export a customer PDF statement?</string>
+    <string name="faq_a_pdf_export">Inside Customer Details or Settings &gt; Import / Export, choose Export PDF Statement to generate a formatted ledger PDF showing business profile, entries, running totals, and summary totals.</string>
+
+    <!-- 10. Backup -->
+    <string name="faq_q_backup_how">How do I back up my data?</string>
+    <string name="faq_a_backup_how">Automatic 7-day rolling JSON snapshots are saved locally under Settings &gt; Local Backups. For off-device safety, connect your Google account under Settings &gt; Google Drive Backups to create encrypted cloud backups in Drive.</string>
+    <string name="faq_q_backup_what">What is included in a full backup?</string>
+    <string name="faq_a_backup_what">Backups save all customers, transactions, monthly expenses, receipt and profile images, store name, user name, language, theme, and reminder preferences using streaming chunked export.</string>
+
+    <!-- 11. Restore and new phone -->
+    <string name="faq_q_restore_lost">What happens if I lose my phone or delete the app?</string>
+    <string name="faq_a_restore_lost">Install the app on your new phone, sign in with the same Google account, pass two-factor verification using your Backup PIN or 24-character Recovery Code, and restore your customers, transactions, images, profile, and settings.</string>
+    <string name="faq_q_restore_old">Are my old backups from earlier versions still supported?</string>
+    <string name="faq_a_restore_old">Yes. Backups created by older versions including version 1.2 JSON format remain fully compatible and can be restored from Settings &gt; Import / Export, Local Backups, or Google Drive.</string>
+
+    <!-- 12. Security and two-factor protection -->
+    <string name="faq_q_sec_2fa">How does two-factor sign-in protect my data?</string>
+    <string name="faq_a_sec_2fa">Factor 1 verifies your Google account via Credential Manager and Drive scopes. Factor 2 wraps your AES-256 backup key with your personal Backup PIN or passphrase (PBKDF2), so cloud backups remain unreadable without your secret.</string>
+    <string name="faq_q_sec_forgot_pin">What if I forget my Backup PIN?</string>
+    <string name="faq_a_sec_forgot_pin">Use the 24-character offline Recovery Code shown during 2-step setup to unlock your backup and set a new Backup PIN. Because the app never uploads your PIN, backups cannot be decrypted without either your PIN or Recovery Code.</string>
+
+    <!-- 13. App lock -->
+    <string name="faq_q_lock_how">How do I turn on app lock and hide the app screen in recent apps?</string>
+    <string name="faq_a_lock_how">Go to Settings &gt; Security &amp; App Lock. Enable Phone Security Lock (Biometrics) and/or 4-Digit PIN, pick an auto-lock timeout, and switch on Hide Recents Preview or Block Screenshots.</string>
+
+    <!-- 14. Profile -->
+    <string name="faq_q_profile_edit">How do I update my store name, contact details, or photo?</string>
+    <string name="faq_a_profile_edit">Open Settings &gt; Profile to update your name, business store name, phone, email, and profile picture. These appear on PDF statements and the navigation drawer.</string>
+
+    <!-- 15. Settings -->
+    <string name="faq_q_settings_prefs">How do I change theme, language, or share the app?</string>
+    <string name="faq_a_settings_prefs">Settings are split into focused pages: Theme &amp; Appearance (System, Light, Dark), Language (English, Hindi, Gujarati), Notifications &amp; Alerts, and Share Application.</string>
+
+    <!-- 16. Speed and large data -->
+    <string name="faq_q_speed_scale">How does the app stay fast with 500+ customers?</string>
+    <string name="faq_a_speed_scale">The app uses indexed SQLite queries, Room Paging 3 (30 rows per page), SQL-aggregated totals, image thumbnail caching, and streaming JSON backup/restore so scrolling and summaries stay fast even with huge histories.</string>
+
+    <!-- 17. Updating the app -->
+    <string name="faq_q_update_safe">Is my ledger data kept safely when I update the app?</string>
+    <string name="faq_a_update_safe">Yes. Database schema updates run safe non-destructive migrations and verify integrity on startup. Your stored amounts, dates, images, and preferences stay intact.</string>
+
+    <!-- 18. Troubleshooting -->
+    <string name="faq_q_trouble_missing">Why can the app not find my backup?</string>
+    <string name="faq_a_trouble_missing">Confirm you are signed into the same Google account that created the backup and that Google Drive access was approved, with internet turned on. For file backups on your device, pick the JSON file via Settings &gt; Import / Export.</string>
+    <string name="faq_q_trouble_recovery">What if a backup fails or the database reports an issue?</string>
+    <string name="faq_a_trouble_recovery">Check your internet or free storage, then tap Retry Sync in Google Drive Backups. If startup detects a database problem, the safe Database Recovery screen lets you retry or restore from a backup without wiping data.</string>
+
+    <!-- H3: App Features Screen -->
+    <string name="features_search_placeholder">Search features</string>
+    <string name="features_no_results">No results</string>
+    <string name="features_no_results_hint">Try a different keyword like backup, lock, PDF, or summary</string>
+    <string name="features_where_prefix">Where to find it: %1$s</string>
+
+    <string name="feat_group_ledger">Customers &amp; Ledger</string>
+    <string name="feat_group_analytics">Insights &amp; Reports</string>
+    <string name="feat_group_pdf">PDF &amp; Statements</string>
+    <string name="feat_group_backup">Backup &amp; Recovery</string>
+    <string name="feat_group_security">Security &amp; App Lock</string>
+    <string name="feat_group_customization">Profile, Alerts &amp; Appearance</string>
+
+    <string name="feat_dashboard_title">Home Dashboard &amp; Search</string>
+    <string name="feat_dashboard_desc">See overall receivables, payables, monthly expenses, recent entries, and search everything from one bar.</string>
+    <string name="feat_dashboard_where">Drawer &gt; Dashboard</string>
+
+    <string name="feat_customers_title">Customer List &amp; Paging</string>
+    <string name="feat_customers_desc">Manage unlimited customers with instant sort filters, search, due badges, and fast 30-item paged scrolling.</string>
+    <string name="feat_customers_where">Drawer &gt; Customer Ledger</string>
+
+    <string name="feat_expenses_title">Monthly Business Expenses</string>
+    <string name="feat_expenses_desc">Record shop rent, staff, electricity, or transport bills by month and view category spending breakdowns.</string>
+    <string name="feat_expenses_where">Drawer &gt; Monthly Expenses</string>
+
+    <string name="feat_deduction_title">Deduction Expense Accounts</string>
+    <string name="feat_deduction_desc">Include the word \"Deduction\" in any particular customer\'s name (such as \"Shop Deduction\") to count their entries as Expenses instead of customer receivables or payables, highlighted in red across Dashboard, Customer Details, and PDF reports.</string>
+    <string name="feat_deduction_where">Drawer &gt; Customer Ledger</string>
+
+    <string name="feat_reports_title">Reports &amp; Visual Charts</string>
+    <string name="feat_reports_desc">Compare period totals, net cash flow, payment modes, and top credit accounts in interactive charts.</string>
+    <string name="feat_reports_where">Drawer &gt; Reports &amp; Analytics</string>
+
+    <string name="feat_summary_title">Financial Summary Dashboard</string>
+    <string name="feat_summary_desc">Inspect 7-day, 1-month, 6-month, 1-year, or custom date ranges plus upcoming due customers.</string>
+    <string name="feat_summary_where">Settings &gt; Financial Summary</string>
+
+    <string name="feat_pdf_title">Multi-PDF Import &amp; Statement Export</string>
+    <string name="feat_pdf_desc">Import statement PDFs with preview checks, export customer ledger PDFs, or import/export full JSON backups.</string>
+    <string name="feat_pdf_where">Settings &gt; Import / Export</string>
+
+    <string name="feat_drive_title">Google Drive Cloud Backup</string>
+    <string name="feat_drive_desc">Connect your Google account for encrypted cloud backups and seamless new-phone recovery.</string>
+    <string name="feat_drive_where">Settings &gt; Google Drive Backups</string>
+
+    <string name="feat_local_backup_title">7-Day Rolling Local Backups</string>
+    <string name="feat_local_backup_desc">Keep up to 7 offline snapshot files automatically on this device and restore or share anytime.</string>
+    <string name="feat_local_backup_where">Settings &gt; Local Backups</string>
+
+    <string name="feat_security_lock_title">App Lock &amp; 2-Factor Encryption</string>
+    <string name="feat_security_lock_desc">Lock the app with biometrics or 4-digit PIN, hide recents preview, and protect backups with AES-256 + 2FA.</string>
+    <string name="feat_security_lock_where">Settings &gt; Security &amp; App Lock</string>
+
+    <string name="feat_notifications_title">Due Dates &amp; Reminders</string>
+    <string name="feat_notifications_desc">Schedule daily due alerts, customize reminder times, and manage per-customer reminder toggles.</string>
+    <string name="feat_notifications_where">Settings &gt; Notifications &amp; Alerts</string>
+
+    <string name="feat_profile_title">Business &amp; Personal Profile</string>
+    <string name="feat_profile_desc">Set your store name, owner name, phone, email, and profile photo used across PDF reports.</string>
+    <string name="feat_profile_where">Settings &gt; Profile</string>
+
+    <string name="feat_theme_title">Theme &amp; Appearance</string>
+    <string name="feat_theme_desc">Switch cleanly between System Default, Light Mode, or Dark Mode across the entire app.</string>
+    <string name="feat_theme_where">Settings &gt; Theme &amp; Appearance</string>
+
+    <string name="feat_language_title">Multi-Language Support</string>
+    <string name="feat_language_desc">Use Daily Expense &amp; Ledger in English, Hindi, or Gujarati with instant UI updates.</string>
+    <string name="feat_language_where">Settings &gt; Language</string>
+
+    <string name="feat_share_title">Share &amp; Feature Overview</string>
+    <string name="feat_share_desc">Invite colleagues or customers to use Daily Expense &amp; Ledger or review app details &amp; permissions.</string>
+    <string name="feat_share_where">Settings &gt; Share Application</string>
 </resources>

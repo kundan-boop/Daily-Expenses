@@ -8,7 +8,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.auth.GoogleAuthHelper
 import com.example.data.AppDatabase
 import com.example.data.CustomerEntity
 import com.example.data.DatabaseSafetyManager
@@ -143,17 +142,34 @@ class UpgradeSafetyAndFeaturesTest {
             sqlite.close()
         }
 
-        // Open through Room with additive migrations v5->v6->v7->v8
+        // Open through Room with additive migrations v5->v6->v7->v8->v9
         val roomDb = Room.databaseBuilder(app, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
+            .addMigrations(
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
             .allowMainThreadQueries()
             .build()
 
         try {
             val openDb = roomDb.openHelper.writableDatabase
-            assertEquals(8, openDb.version)
+            assertEquals(AppDatabase.DATABASE_VERSION, openDb.version)
 
-            // Verify composite & synced indexes created by MIGRATION_6_7 and MIGRATION_7_8
+            // Verify composite, synced, and v9 covering indexes created by migrations
+            val customerIndexNames = mutableSetOf<String>()
+            openDb.query("PRAGMA index_list(`customers`)").use { cursor ->
+                val nameCol = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameCol != -1) customerIndexNames.add(cursor.getString(nameCol))
+                }
+            }
+            assertTrue(
+                "Expected covering index index_customers_lastUpdatedTimestamp_id, found: $customerIndexNames",
+                customerIndexNames.contains("index_customers_lastUpdatedTimestamp_id")
+            )
+
             val txIndexNames = mutableSetOf<String>()
             openDb.query("PRAGMA index_list(`transactions`)").use { cursor ->
                 val nameCol = cursor.getColumnIndex("name")
@@ -169,6 +185,10 @@ class UpgradeSafetyAndFeaturesTest {
                 "Expected synced index index_transactions_synced, found: $txIndexNames",
                 txIndexNames.contains("index_transactions_synced")
             )
+            assertTrue(
+                "Expected v9 covering index index_transactions_customerId_dateTimestamp_id_transactionType_amount, found: $txIndexNames",
+                txIndexNames.contains("index_transactions_customerId_dateTimestamp_id_transactionType_amount")
+            )
 
             val expenseIndexNames = mutableSetOf<String>()
             openDb.query("PRAGMA index_list(`monthly_expenses`)").use { cursor ->
@@ -180,6 +200,10 @@ class UpgradeSafetyAndFeaturesTest {
             assertTrue(
                 "Expected synced index index_monthly_expenses_synced, found: $expenseIndexNames",
                 expenseIndexNames.contains("index_monthly_expenses_synced")
+            )
+            assertTrue(
+                "Expected v9 composite index index_monthly_expenses_monthYear_dateTimestamp, found: $expenseIndexNames",
+                expenseIndexNames.contains("index_monthly_expenses_monthYear_dateTimestamp")
             )
 
             // Verify 100% of data preserved intact + safe v8 defaults
@@ -236,7 +260,6 @@ class UpgradeSafetyAndFeaturesTest {
             .putString("app_language", "Hindi")
             .putBoolean("notifications_enabled", false)
             .putBoolean("drive_auto_backup_enabled", false)
-            .putBoolean("firebase_auto_backup_enabled", false)
             .commit()
 
         app.getSharedPreferences("user_prefs", Context.MODE_PRIVATE).edit()
@@ -257,7 +280,6 @@ class UpgradeSafetyAndFeaturesTest {
         assertEquals("Hindi", AppPreferencesManager.languageFlow.value)
         assertFalse(AppPreferencesManager.notificationsEnabledFlow.value)
         assertFalse(AppPreferencesManager.driveAutoBackupEnabledFlow.value)
-        assertFalse(AppPreferencesManager.firebaseAutoBackupEnabledFlow.value)
 
         // Verify legacy user_prefs and backup_prefs were not touched
         val userPrefs = app.getSharedPreferences("user_prefs", Context.MODE_PRIVATE)
@@ -557,12 +579,23 @@ class UpgradeSafetyAndFeaturesTest {
     }
 
     @Test
-    fun googleAuthHelper_resolvesBundledWebClientId() {
-        val app: Application = ApplicationProvider.getApplicationContext()
-        val clientId = GoogleAuthHelper.resolveWebClientId(app)
-        assertTrue(GoogleAuthHelper.isClientConfigAvailable(app))
-        assertNotNull(clientId)
-        assertTrue(clientId!!.contains(".apps.googleusercontent.com"))
+    fun dueReminderSmsFormatting_normalizesPhoneNumbersAndIncludesShopName() {
+        assertEquals("9876543210", DueReminderHelper.normalizeSmsNumber("98765 43210"))
+        assertEquals("+919876543210", DueReminderHelper.normalizeSmsNumber("+91 98765-43210"))
+        assertEquals("", DueReminderHelper.normalizeSmsNumber("System Expense"))
+        assertEquals("", DueReminderHelper.normalizeSmsNumber("12345"))
+        assertTrue(DueReminderHelper.hasValidPhoneNumber("9876543210"))
+        assertFalse(DueReminderHelper.hasValidPhoneNumber("N/A"))
+
+        val msg = DueReminderHelper.buildReminderMessage(
+            customerName = "Ramesh",
+            netBalance = 1250.0,
+            dueDateMillis = 1_795_000_000_000L,
+            businessName = "Patel Mart"
+        )
+        assertTrue(msg.contains("Ramesh"))
+        assertTrue(msg.contains("₹1,250.00"))
+        assertTrue(msg.contains("- Patel Mart"))
     }
 
     @Test
@@ -659,6 +692,85 @@ class UpgradeSafetyAndFeaturesTest {
 
         assertEquals(0, db.transactionDao().getUnsyncedCountDirect())
         assertEquals(0, db.monthlyExpenseDao().getUnsyncedCountDirect())
+
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.clearAllTables()
+        }
+        AppDatabase.resetInstanceForRecovery()
+    }
+
+    @Test
+    fun backupAndRestore_preservesSettingsCategoriesAndSummaryCounts() = runBlocking {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        AppDatabase.resetInstanceForRecovery()
+        val db = AppDatabase.getDatabase(app)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.clearAllTables()
+        }
+
+        AppPreferencesManager.setThemeMode(app, ThemeMode.DARK)
+        AppPreferencesManager.setLanguage(app, "Hindi")
+        AppPreferencesManager.setDueReminderTime(app, 18, 45)
+        AppPreferencesManager.setNotificationsEnabled(app, false)
+        AppPreferencesManager.setAutoDueSmsEnabled(app, true)
+        AppPreferencesManager.setDriveAutoBackupEnabled(app, false)
+
+        val cid = db.customerDao().insertCustomer(
+            CustomerEntity(name = "Suresh Electronics", mobileNumber = "9898989898", reminderEnabled = false)
+        )
+        db.transactionDao().insertTransaction(
+            TransactionEntity(
+                customerId = cid,
+                transactionType = "I_PAID",
+                amount = 2250.0,
+                comment = "Speaker stock",
+                status = "PENDING"
+            )
+        )
+        db.categoryDao().insertCategory(
+            com.example.data.CategoryEntity(name = "Packaging", isCustom = true, iconName = "Inventory", colorHex = "#1E88E5")
+        )
+
+        val pkg = com.example.utils.BackupManager.exportFullBackupPackage(app)
+        assertTrue(pkg.jsonString.isNotBlank())
+        assertEquals(1, pkg.customerCount)
+        assertEquals(1, pkg.transactionCount)
+        assertEquals(2250.0, pkg.totalBalance, 0.01)
+
+        // Reset DB and settings to verify full restore brings everything back
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.clearAllTables()
+        }
+        AppPreferencesManager.setThemeMode(app, ThemeMode.LIGHT)
+        AppPreferencesManager.setLanguage(app, "English")
+        AppPreferencesManager.setNotificationsEnabled(app, true)
+        AppPreferencesManager.setAutoDueSmsEnabled(app, false)
+        AppPreferencesManager.setDriveAutoBackupEnabled(app, true)
+
+        val authVm = AuthViewModel(app)
+        val ledgerVm = DailyExpenseViewModel(app)
+        val summary = ledgerVm.performFullBackupImportInternal(pkg.jsonString, authVm)
+
+        assertTrue(summary.success)
+        assertEquals(1, summary.totalCustomers)
+        assertEquals(1, summary.totalTransactions)
+        assertEquals(2250.0, summary.totalBalance, 0.01)
+        assertEquals(ThemeMode.DARK, AppPreferencesManager.themeModeFlow.value)
+        assertEquals("Hindi", AppPreferencesManager.languageFlow.value)
+        assertFalse(AppPreferencesManager.notificationsEnabledFlow.value)
+        assertEquals(18, AppPreferencesManager.dueReminderHourFlow.value)
+        assertEquals(45, AppPreferencesManager.dueReminderMinuteFlow.value)
+        assertTrue(AppPreferencesManager.autoDueSmsEnabledFlow.value)
+        assertFalse(AppPreferencesManager.driveAutoBackupEnabledFlow.value)
+
+        val restoredCustomers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.customerDao().getAllCustomersDirect()
+        }
+        assertEquals(1, restoredCustomers.size)
+        assertFalse(restoredCustomers.first().reminderEnabled)
+
+        val restoredCats = db.categoryDao().getAllCategories().first()
+        assertTrue(restoredCats.any { it.name == "Packaging" && it.isCustom })
 
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             db.clearAllTables()

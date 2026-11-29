@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,12 +36,24 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
+import com.example.R
 import com.example.data.CustomerEntity
 import com.example.data.TransactionEntity
+import com.example.security.SecurityVault
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
+import com.example.ui.screens.security.CloudRestoreWizardDialog
+import com.example.ui.screens.security.EncryptedFileUnlockDialog
+import com.example.ui.screens.security.TwoFactorSetupSheet
+import com.example.ui.screens.security.WelcomeSecureScreen
 import com.example.ui.screens.settings.SettingsRoute
 import com.example.ui.theme.*
+import com.example.utils.BackupManager
 import com.example.utils.LocalAppStrings
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -62,7 +76,8 @@ fun MainContainer(
 ) {
     val userProfile by authViewModel.userProfile.collectAsStateWithLifecycle()
     val dashboardSummary by dailyExpenseViewModel.dashboardSummary.collectAsStateWithLifecycle()
-    val customerSummaries by dailyExpenseViewModel.customerSummaries.collectAsStateWithLifecycle()
+    val pickerCustomers = dailyExpenseViewModel.pickerCustomersPagedFlow.collectAsLazyPagingItems()
+    val backupTransferProgress by dailyExpenseViewModel.backupTransferProgress.collectAsStateWithLifecycle()
 
     var currentScreen by remember {
         mutableStateOf<Screen>(if (userProfile.isLoggedIn) Screen.HomeDashboard else Screen.Auth)
@@ -80,6 +95,7 @@ fun MainContainer(
 
     // Quick Customer Picker for adding a transaction directly from Main Dashboard or Hamburger Menu
     var showCustomerPickerForTx by remember { mutableStateOf(false) }
+    var pickerSearchQuery by remember { mutableStateOf("") }
     var pendingQuickTxType by remember { mutableStateOf("I_PAID") }
     var settingsInitialRoute by remember { mutableStateOf(SettingsRoute.Menu) }
     var settingsOpenedDirectly by remember { mutableStateOf(false) }
@@ -87,12 +103,21 @@ fun MainContainer(
     var settingsOriginScreen by remember { mutableStateOf<Screen>(Screen.HomeDashboard) }
 
     val pendingProfileRestore by dailyExpenseViewModel.pendingProfileRestore.collectAsStateWithLifecycle()
+    val pendingEncryptedRestore by dailyExpenseViewModel.pendingEncryptedRestore.collectAsStateWithLifecycle()
+    val isDbEmptyOnStartup by dailyExpenseViewModel.isDbEmptyOnStartup.collectAsStateWithLifecycle()
+    val onboardingCompleted by SecurityVault.onboardingCompletedFlow.collectAsStateWithLifecycle()
+    val lastVerifiedRestore by SecurityVault.lastVerifiedRestoreFlow.collectAsStateWithLifecycle()
+
+    var showCloudRestoreWizard by remember { mutableStateOf(false) }
+    var showTwoFactorSetupDialog by remember { mutableStateOf(false) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     val openQuickTxFlow: (String) -> Unit = { txType ->
         pendingQuickTxType = txType
+        pickerSearchQuery = ""
+        dailyExpenseViewModel.setPickerSearchQuery("")
         showCustomerPickerForTx = true
     }
 
@@ -200,6 +225,22 @@ fun MainContainer(
                                 }
                             }
                         )
+                    } else if (isDbEmptyOnStartup == true && !onboardingCompleted) {
+                        WelcomeSecureScreen(
+                            authViewModel = authViewModel,
+                            dailyExpenseViewModel = dailyExpenseViewModel,
+                            onCloudBackupsFound = {
+                                showCloudRestoreWizard = true
+                            },
+                            onSetupTwoFactor = {
+                                showTwoFactorSetupDialog = true
+                            },
+                            onCompletedOrSkipped = {
+                                dailyExpenseViewModel.refreshDatabaseEmptyCheck()
+                                currentScreen = Screen.HomeDashboard
+                                lastTopLevelScreen = Screen.HomeDashboard
+                            }
+                        )
                     } else {
                         when (val screen = currentScreen) {
                             is Screen.Auth -> {
@@ -237,8 +278,8 @@ fun MainContainer(
                                     onOpenGoogleDriveSettings = {
                                         openSettingsRoute(SettingsRoute.GoogleDrive, true)
                                     },
-                                    onOpenFirebaseSettings = {
-                                        openSettingsRoute(SettingsRoute.FirebaseBackup, true)
+                                    onOpenMonthlyExpenses = {
+                                        navigateToTopLevel(Screen.MonthlyExpenses)
                                     }
                                 )
                             }
@@ -266,9 +307,6 @@ fun MainContainer(
                                     },
                                     onOpenGoogleDriveSettings = {
                                         openSettingsRoute(SettingsRoute.GoogleDrive, true)
-                                    },
-                                    onOpenFirebaseSettings = {
-                                        openSettingsRoute(SettingsRoute.FirebaseBackup, true)
                                     },
                                     onOpenMenu = { scope.launch { drawerState.open() } }
                                 )
@@ -326,6 +364,9 @@ fun MainContainer(
                                         customerDetailReturnScreen = Screen.Settings
                                         currentScreen = Screen.CustomerDetail(custId)
                                     },
+                                    onNavigateToScreen = { target ->
+                                        navigateToTopLevel(target)
+                                    },
                                     initialRoute = settingsInitialRoute,
                                     openedDirectlyToSubRoute = settingsOpenedDirectly,
                                     routeRequestId = settingsRouteRequestId
@@ -341,10 +382,17 @@ fun MainContainer(
     // Quick Customer Picker Dialog (launched when adding transaction from Dashboard or Drawer Menu)
     if (showCustomerPickerForTx) {
         QuickCustomerPickerDialog(
-            customers = customerSummaries.map { it.customer },
+            customers = pickerCustomers,
+            searchQuery = pickerSearchQuery,
+            onSearchQueryChange = { q ->
+                pickerSearchQuery = q
+                dailyExpenseViewModel.setPickerSearchQuery(q)
+            },
             transactionType = pendingQuickTxType,
             onCustomerSelected = { customer ->
                 showCustomerPickerForTx = false
+                pickerSearchQuery = ""
+                dailyExpenseViewModel.setPickerSearchQuery("")
                 activeCustomerIdForEntry = customer.id
                 initialTransactionType = pendingQuickTxType
                 transactionToEdit = null
@@ -352,10 +400,29 @@ fun MainContainer(
             },
             onAddNewCustomer = {
                 showCustomerPickerForTx = false
+                pickerSearchQuery = ""
+                dailyExpenseViewModel.setPickerSearchQuery("")
                 customerToEdit = null
                 showAddCustomerDialog = true
             },
-            onDismiss = { showCustomerPickerForTx = false }
+            onDismiss = {
+                showCustomerPickerForTx = false
+                pickerSearchQuery = ""
+                dailyExpenseViewModel.setPickerSearchQuery("")
+            }
+        )
+    }
+
+    // Streaming Backup / Restore Progress Modal with Cancel + Resume
+    if (backupTransferProgress.isActive ||
+        backupTransferProgress.cancelled ||
+        backupTransferProgress.errorMessage != null
+    ) {
+        BackupTransferProgressDialog(
+            progress = backupTransferProgress,
+            onCancel = { dailyExpenseViewModel.cancelBackupOrRestore() },
+            onResume = { dailyExpenseViewModel.resumeLastBackupRestore() },
+            onDismiss = { dailyExpenseViewModel.dismissBackupProgress() }
         )
     }
 
@@ -456,6 +523,89 @@ fun MainContainer(
                     modifier = Modifier.testTag("keep_current_profile_button")
                 ) {
                     Text(s.keepCurrentButton, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                }
+            }
+        )
+    }
+
+    // S2: Cloud Restore Wizard (triggered after S1 Google Sign-In when backups exist)
+    if (showCloudRestoreWizard) {
+        val wizCtx = androidx.compose.ui.platform.LocalContext.current
+        CloudRestoreWizardDialog(
+            dailyExpenseViewModel = dailyExpenseViewModel,
+            authViewModel = authViewModel,
+            isExistingDataOnDevice = isDbEmptyOnStartup == false,
+            onCompleted = { _ ->
+                showCloudRestoreWizard = false
+                SecurityVault.setOnboardingCompleted(wizCtx, true)
+                dailyExpenseViewModel.refreshDatabaseEmptyCheck()
+            },
+            onDismissSkip = {
+                showCloudRestoreWizard = false
+                SecurityVault.setOnboardingCompleted(wizCtx, true)
+                dailyExpenseViewModel.refreshDatabaseEmptyCheck()
+            }
+        )
+    }
+
+    // S3: Two-Factor & Encryption Passphrase Setup Sheet
+    if (showTwoFactorSetupDialog) {
+        TwoFactorSetupSheet(
+            authViewModel = authViewModel,
+            dailyExpenseViewModel = dailyExpenseViewModel,
+            onCompleted = {
+                showTwoFactorSetupDialog = false
+                dailyExpenseViewModel.triggerDriveAutoBackupNow()
+            },
+            onDismiss = { showTwoFactorSetupDialog = false }
+        )
+    }
+
+    // Global Encrypted Backup File Unlock Dialog (for Local Backup / Import JSON)
+    pendingEncryptedRestore?.let { req ->
+        EncryptedFileUnlockDialog(
+            request = req,
+            dailyExpenseViewModel = dailyExpenseViewModel,
+            authViewModel = authViewModel,
+            onCompleted = { },
+            onDismiss = { dailyExpenseViewModel.dismissPendingEncryptedRestore() }
+        )
+    }
+
+    // Post-restore App Lock re-enable reminder if backup originally had App Lock active
+    if (lastVerifiedRestore?.appLockPromptNeeded == true) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val c = LedgerTheme.colors
+        val s = LocalAppStrings.current
+        AlertDialog(
+            onDismissRequest = { SecurityVault.clearRestoreAppLockPrompt(ctx) },
+            containerColor = c.card,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text("Re-enable App Lock?", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = c.textPrimary)
+            },
+            text = {
+                Text(
+                    "App Lock was turned on in your restored backup. Would you like to configure your device lock or PIN on this phone?",
+                    fontSize = 13.5.sp,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        SecurityVault.clearRestoreAppLockPrompt(ctx)
+                        openSettingsRoute(SettingsRoute.SecurityLock, true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Open Security Lock", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { SecurityVault.clearRestoreAppLockPrompt(ctx) }) {
+                    Text(s.cancel, color = c.textMuted)
                 }
             }
         )
@@ -728,19 +878,11 @@ private fun AppNavigationDrawerContent(
             )
 
             DrawerMenuItem(
-                label = s.firebaseBackupShort,
-                icon = Icons.Default.CloudQueue,
-                selected = activeSettingsRoute == SettingsRoute.FirebaseBackup,
-                testTag = "drawer_item_firebase_backups",
-                onClick = { onOpenSettingsSubRoute(SettingsRoute.FirebaseBackup) }
-            )
-
-            DrawerMenuItem(
-                label = s.googleAccountTitle,
-                icon = Icons.Default.AccountCircle,
-                selected = activeSettingsRoute == SettingsRoute.GoogleAccount,
-                testTag = "drawer_item_google_account",
-                onClick = { onOpenSettingsSubRoute(SettingsRoute.GoogleAccount) }
+                label = s.localBackupsShort,
+                icon = Icons.Default.Backup,
+                selected = activeSettingsRoute == SettingsRoute.LocalBackup,
+                testTag = "drawer_item_local_backup",
+                onClick = { onOpenSettingsSubRoute(SettingsRoute.LocalBackup) }
             )
 
             DrawerMenuItem(
@@ -753,7 +895,28 @@ private fun AppNavigationDrawerContent(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = c.border)
 
-            // Category 6: App & Account (as per Screenshot 1)
+            // Category 6: FAQ & Features
+            DrawerCategoryLabel(stringResource(R.string.drawer_faq_and_features))
+
+            DrawerMenuItem(
+                label = stringResource(R.string.settings_help_faq_title),
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                selected = activeSettingsRoute == SettingsRoute.HelpFaq,
+                testTag = "drawer_item_help_faq",
+                onClick = { onOpenSettingsSubRoute(SettingsRoute.HelpFaq) }
+            )
+
+            DrawerMenuItem(
+                label = stringResource(R.string.settings_app_features_title),
+                icon = Icons.Default.AutoAwesome,
+                selected = activeSettingsRoute == SettingsRoute.AppFeatures,
+                testTag = "drawer_item_app_features",
+                onClick = { onOpenSettingsSubRoute(SettingsRoute.AppFeatures) }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = c.border)
+
+            // Category 7: App & Account (as per Screenshot 1)
             DrawerCategoryLabel(s.appAndAccount)
 
             DrawerMenuItem(
@@ -899,7 +1062,9 @@ private fun DrawerMenuItem(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickCustomerPickerDialog(
-    customers: List<CustomerEntity>,
+    customers: LazyPagingItems<CustomerEntity>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     transactionType: String,
     onCustomerSelected: (CustomerEntity) -> Unit,
     onAddNewCustomer: () -> Unit,
@@ -907,15 +1072,6 @@ private fun QuickCustomerPickerDialog(
 ) {
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
-    var searchText by remember { mutableStateOf("") }
-    val filteredCustomers = remember(customers, searchText) {
-        val clean = searchText.trim()
-        if (clean.isBlank()) customers
-        else customers.filter {
-            it.name.contains(clean, ignoreCase = true) ||
-                it.mobileNumber.contains(clean, ignoreCase = true)
-        }
-    }
 
     var dialogViewRef by remember { mutableStateOf<android.view.View?>(null) }
     var lastImeCloseTime by remember { mutableLongStateOf(0L) }
@@ -993,16 +1149,33 @@ private fun QuickCustomerPickerDialog(
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
-                    value = searchText,
-                    onValueChange = { searchText = it },
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
                     placeholder = { Text(s.searchCustomersPlaceholder, fontSize = 13.sp, color = c.textMuted) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = c.greenPrimary) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(Icons.Default.Clear, contentDescription = s.close, tint = c.textSecondary)
+                            }
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (filteredCustomers.isEmpty()) {
+                val refreshState = customers.loadState.refresh
+                if (refreshState is LoadState.Loading && customers.itemCount == 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = c.greenPrimary)
+                    }
+                } else if (customers.itemCount == 0) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1010,7 +1183,7 @@ private fun QuickCustomerPickerDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (customers.isEmpty()) s.noCustomersYet else s.noCustomersFound,
+                            text = if (searchQuery.isBlank()) s.noCustomersYet else s.noCustomersFound,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = c.textSecondary
@@ -1029,56 +1202,79 @@ private fun QuickCustomerPickerDialog(
                             .heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filteredCustomers, key = { it.id }) { cust ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = c.surfaceSubtle,
-                                border = BorderStroke(1.dp, c.border),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onCustomerSelected(cust) }
-                            ) {
-                                Row(
+                        items(
+                            count = customers.itemCount,
+                            key = customers.itemKey { it.id },
+                            contentType = customers.itemContentType { "picker_customer" }
+                        ) { index ->
+                            val cust = customers[index]
+                            if (cust != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = c.surfaceSubtle,
+                                    border = BorderStroke(1.dp, c.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .clickable { onCustomerSelected(cust) }
                                 ) {
-                                    Box(
+                                    Row(
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(c.greenTint),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = cust.name.take(1).uppercase(),
-                                            fontWeight = FontWeight.Bold,
-                                            color = c.greenPrimary
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cust.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = c.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (cust.mobileNumber.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(c.greenTint),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Text(
-                                                text = cust.mobileNumber,
-                                                fontSize = 11.5.sp,
-                                                color = c.textMuted
+                                                text = cust.name.take(1).uppercase(),
+                                                fontWeight = FontWeight.Bold,
+                                                color = c.greenPrimary
                                             )
                                         }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = cust.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = c.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (cust.mobileNumber.isNotBlank()) {
+                                                Text(
+                                                    text = cust.mobileNumber,
+                                                    fontSize = 11.5.sp,
+                                                    color = c.textMuted
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = c.textMuted
+                                        )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = c.textMuted
+                                }
+                            }
+                        }
+                        if (customers.loadState.append is LoadState.Loading) {
+                            item(key = "picker_append_loading", contentType = "loading_indicator") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = c.greenPrimary
                                     )
                                 }
                             }
@@ -1101,6 +1297,137 @@ private fun QuickCustomerPickerDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(s.cancel, color = c.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupTransferProgressDialog(
+    progress: BackupManager.BackupTransferProgress,
+    onCancel: () -> Unit,
+    onResume: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = LedgerTheme.colors
+    val s = LocalAppStrings.current
+    val titleText = when {
+        progress.cancelled -> if (progress.isExport) "Backup Cancelled" else "Restore Paused"
+        progress.errorMessage != null -> if (progress.isExport) "Backup Issue" else "Restore Issue"
+        progress.isExport -> "Creating Streaming Backup"
+        else -> "Restoring Backup Data"
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!progress.isActive) onDismiss()
+        },
+        containerColor = c.card,
+        shape = RoundedCornerShape(20.dp),
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = !progress.isActive,
+            dismissOnClickOutside = !progress.isActive
+        ),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (progress.isExport) Icons.Default.Backup else Icons.Default.Restore,
+                    contentDescription = null,
+                    tint = if (progress.errorMessage != null) c.redDebit else c.greenPrimary
+                )
+                Text(
+                    text = titleText,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = c.textPrimary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = progress.errorMessage ?: progress.phase.ifBlank { "Processing records..." },
+                    fontSize = 13.5.sp,
+                    color = if (progress.errorMessage != null) c.redDebit else c.textSecondary
+                )
+
+                if (progress.totalRows > 0) {
+                    LinearProgressIndicator(
+                        progress = { progress.fraction },
+                        color = c.greenPrimary,
+                        trackColor = c.border,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${progress.processedRows} / ${progress.totalRows} rows",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.textSecondary
+                        )
+                        Text(
+                            text = "${progress.percent}%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = c.greenPrimary
+                        )
+                    }
+                } else if (progress.isActive) {
+                    LinearProgressIndicator(
+                        color = c.greenPrimary,
+                        trackColor = c.border,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (progress.isActive && progress.canCancel) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, c.redBorder),
+                    modifier = Modifier.testTag("backup_transfer_cancel_btn")
+                ) {
+                    Text(s.cancel, color = c.redDebit, fontWeight = FontWeight.Bold)
+                }
+            } else if (!progress.isActive && !progress.isExport && progress.canResume) {
+                Button(
+                    onClick = onResume,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
+                    modifier = Modifier.testTag("backup_transfer_resume_btn")
+                ) {
+                    Text("Resume", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            } else if (!progress.isActive) {
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
+                    modifier = Modifier.testTag("backup_transfer_done_btn")
+                ) {
+                    Text(s.close, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            if (!progress.isActive && !progress.isExport && progress.canResume) {
+                TextButton(onClick = onDismiss) {
+                    Text(s.close, color = c.textSecondary)
+                }
             }
         }
     )

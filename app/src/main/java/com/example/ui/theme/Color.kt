@@ -8,12 +8,6 @@ val PrimaryEmeraldDark = Color(0xFF15803D)   // Primary Dark (#15803D)
 val SecondaryBlue = Color(0xFF2563EB)        // Secondary Blue (#2563EB)
 val AccentOrange = Color(0xFFF59E0B)         // Accent / Pending (#F59E0B)
 
-// Compatibility aliases for existing screens
-val PurplePrimary = PrimaryEmerald
-val PurpleSecondary = SecondaryBlue
-val PurpleLight = Color(0xFFDCFCE7)
-val PurpleDark = PrimaryEmeraldDark
-
 val SurfaceBackground = Color(0xFFF8FAFC)    // Background (#F8FAFC)
 val CardBackground = Color(0xFFFFFFFF)       // Card Background (#FFFFFF)
 

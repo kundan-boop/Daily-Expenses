@@ -7,9 +7,6 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.TypeConverters
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @Database(
     entities = [
@@ -18,7 +15,7 @@ import kotlinx.coroutines.launch
         MonthlyExpenseEntity::class,
         CategoryEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -30,7 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "daily_expense_db"
-        const val DATABASE_VERSION = 8
+        const val DATABASE_VERSION = 9
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -168,6 +165,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_lastUpdatedTimestamp_id` ON `customers` (`lastUpdatedTimestamp`, `id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_dateTimestamp_id` ON `transactions` (`dateTimestamp`, `id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_amount` ON `transactions` (`amount`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_customerId_dateTimestamp_id_transactionType_amount` ON `transactions` (`customerId`, `dateTimestamp`, `id`, `transactionType`, `amount`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_dateTimestamp_transactionType_amount_customerId` ON `transactions` (`dateTimestamp`, `transactionType`, `amount`, `customerId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_monthYear_dateTimestamp` ON `monthly_expenses` (`monthYear`, `dateTimestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_amount` ON `monthly_expenses` (`amount`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -176,7 +185,7 @@ abstract class AppDatabase : RoomDatabase() {
                     DATABASE_NAME
                 )
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .addCallback(DatabaseCallback())
                 .build()
                 INSTANCE = instance

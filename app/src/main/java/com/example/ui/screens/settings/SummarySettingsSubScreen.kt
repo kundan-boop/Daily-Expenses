@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.example.data.SummaryChartBucketTuple
 import com.example.data.SummaryTransactionTuple
@@ -158,7 +159,7 @@ fun SummarySettingsSubScreen(
                 .testTag("summary_lazy_column")
         ) {
             // 1. Existing Summary Breakdown Table Card (powered by identical Room half-open SQLite queries)
-            item(key = "summary_table_card") {
+            item(key = "summary_table_card", contentType = "summary_table") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = c.card),
@@ -497,7 +498,7 @@ fun SummarySettingsSubScreen(
             }
 
             // 2. Interactive Graph Section (Daily | Monthly | Yearly, default Monthly)
-            item(key = "summary_graph_section") {
+            item(key = "summary_graph_section", contentType = "summary_charts") {
                 SummaryChartsSection(
                     state = chartState,
                     onSelectGranularity = { dailyExpenseViewModel?.setSummaryGranularity(it) },
@@ -515,7 +516,7 @@ fun SummarySettingsSubScreen(
             }
 
             // 3. Entries Section Header (Section 14)
-            item(key = "summary_entries_header") {
+            item(key = "summary_entries_header", contentType = "entries_header") {
                 SummaryEntriesSectionHeader(
                     periodLabel = chartState.drillDownLabel ?: chartState.periodLabel,
                     isDrilledDown = chartState.drillDownBucketKey != null,
@@ -526,7 +527,11 @@ fun SummarySettingsSubScreen(
 
             // 4. Paging 3 Entry List (All Customers, Grouped by Day in Monthly & Month in Yearly)
             if (pagedEntries.loadState.refresh is LoadState.Loading && pagedEntries.itemCount == 0) {
-                items(3, key = { "summary_loading_$it" }) {
+                items(
+                    count = 3,
+                    key = { "summary_loading_$it" },
+                    contentType = { "loading_skeleton" }
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -536,7 +541,7 @@ fun SummarySettingsSubScreen(
                     )
                 }
             } else if (pagedEntries.itemCount == 0) {
-                item(key = "summary_entries_empty") {
+                item(key = "summary_entries_empty", contentType = "empty_state") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = c.card,
@@ -580,6 +585,12 @@ fun SummarySettingsSubScreen(
                         when (item) {
                             is SummaryEntryListItem.GroupHeader -> "hdr_${item.groupKey}"
                             is SummaryEntryListItem.EntryRow -> "tx_${item.tuple.id}"
+                        }
+                    },
+                    contentType = pagedEntries.itemContentType { item ->
+                        when (item) {
+                            is SummaryEntryListItem.GroupHeader -> "group_header"
+                            is SummaryEntryListItem.EntryRow -> "entry_row"
                         }
                     }
                 ) { index ->

@@ -1,7 +1,6 @@
 package com.example.ui.screens.settings
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -9,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -44,12 +41,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.security.SecurityVault
 import com.example.ui.AuthViewModel
 import com.example.ui.DailyExpenseViewModel
+import com.example.ui.screens.security.SensitiveActionAuthDialog
+import com.example.ui.screens.security.TwoFactorSetupMode
+import com.example.ui.screens.security.TwoFactorSetupSheet
 import com.example.ui.theme.*
 import com.example.utils.AppPreferencesManager
 import com.example.utils.BackupManager
 import com.example.utils.DueReminderHelper
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
 import com.example.utils.ThemeMode
 import java.util.Locale
@@ -58,6 +60,7 @@ import java.util.Locale
 @Composable
 fun SecurityLockSettingsSubScreen(
     authViewModel: AuthViewModel,
+    dailyExpenseViewModel: DailyExpenseViewModel? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -66,12 +69,24 @@ fun SecurityLockSettingsSubScreen(
     val userProfile by authViewModel.userProfile.collectAsStateWithLifecycle()
     var showPinDialog by remember { mutableStateOf(false) }
 
+    val encryptionOn by SecurityVault.protectionConfiguredFlow.collectAsStateWithLifecycle()
+    val googleAccount by SecurityVault.googleAccountFlow.collectAsStateWithLifecycle()
+    val autoLockTimeoutSec by SecurityVault.autoLockTimeoutSecondsFlow.collectAsStateWithLifecycle()
+    val hideRecentsPreview by SecurityVault.hideRecentsPreviewFlow.collectAsStateWithLifecycle()
+    val blockScreenshots by SecurityVault.blockScreenshotsFlow.collectAsStateWithLifecycle()
+    val lastVerifiedRestore by SecurityVault.lastVerifiedRestoreFlow.collectAsStateWithLifecycle()
+
+    var showTwoFactorSheet by remember { mutableStateOf(false) }
+    var twoFactorMode by remember { mutableStateOf(TwoFactorSetupMode.CREATE_OR_UPDATE) }
+    var verifiedPassphraseForRotate by remember { mutableStateOf<String?>(null) }
+    var pendingS6Action by remember { mutableStateOf<String?>(null) }
+
     SettingsSubScreenScaffold(
         title = s.securityLockTitle,
         subtitle = s.securityLockSubtitle,
         onBack = onBack
     ) {
-        val isProtected = userProfile.isBiometricLockEnabled || userProfile.isPinEnabled
+        val isProtected = userProfile.isBiometricLockEnabled || userProfile.isPinEnabled || encryptionOn
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = c.card),
@@ -193,6 +208,289 @@ fun SecurityLockSettingsSubScreen(
                 }
             }
         }
+
+        // Two-Factor & Encrypted Backup Protection (S3 / S6 / S7)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = c.card),
+            border = BorderStroke(1.dp, c.border),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("encrypted_backup_protection_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.EnhancedEncryption, contentDescription = null, tint = c.greenPrimary, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(s.cloudRecoveryTitle, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (encryptionOn) c.greenTint else c.cardElevated
+                    ) {
+                        Text(
+                            text = if (encryptionOn) s.encryptedBadge else s.disabledBadge,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (encryptionOn) c.greenPrimary else c.textMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = if (encryptionOn) {
+                        "AES-256-GCM backup encryption is active" +
+                            (if (googleAccount.signedIn) " for ${googleAccount.maskedEmail}." else ".")
+                    } else {
+                        "Protect cloud and local backups with a passphrase and 24-character recovery code so only you can restore them on a new phone."
+                    },
+                    fontSize = 12.sp,
+                    color = c.textSecondary
+                )
+
+                if (!encryptionOn) {
+                    Button(
+                        onClick = {
+                            twoFactorMode = TwoFactorSetupMode.CREATE_OR_UPDATE
+                            verifiedPassphraseForRotate = null
+                            showTwoFactorSheet = true
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("setup_encrypted_backup_btn")
+                    ) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Turn On Encrypted Backup", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { pendingS6Action = "CHANGE_PASSPHRASE" },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.greenPrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("change_backup_passphrase_btn")
+                        ) {
+                            Text("Change Passphrase", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.greenPrimary, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = { pendingS6Action = "ROTATE_RECOVERY" },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.blueAccent),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("regenerate_recovery_code_btn")
+                        ) {
+                            Text("New Recovery Code", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.blueAccent, maxLines = 1)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { pendingS6Action = "DISABLE_ENCRYPTION" },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, c.redBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("disable_encryption_btn")
+                    ) {
+                        Icon(Icons.Default.NoEncryption, contentDescription = null, tint = c.redDebit, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Turn Off Backup Encryption", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.redDebit)
+                    }
+                }
+            }
+        }
+
+        // App Privacy & Auto-Lock Timeout Card (S6 / S7)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = c.card),
+            border = BorderStroke(1.dp, c.border),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("App Privacy & Auto-Lock", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(s.autoLockTimeoutLabel, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                    Text("How quickly the app locks after leaving it", fontSize = 11.5.sp, color = c.textMuted)
+                    val options = listOf(0L to "Immediate", 60L to "1 min", 300L to "5 min", 900L to "15 min")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        options.forEach { (sec, label) ->
+                            FilterChip(
+                                selected = autoLockTimeoutSec == sec,
+                                onClick = { SecurityVault.setAutoLockTimeoutSeconds(context, sec) },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = c.border.copy(alpha = 0.7f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(s.hideRecentsLabel, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                        Text("Blank out ledger balances in recent apps switcher", fontSize = 11.5.sp, color = c.textMuted)
+                    }
+                    Switch(
+                        checked = hideRecentsPreview,
+                        onCheckedChange = { SecurityVault.setHideRecentsPreview(context, it) },
+                        modifier = Modifier.testTag("switch_hide_recents_preview")
+                    )
+                }
+
+                HorizontalDivider(color = c.border.copy(alpha = 0.7f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(s.blockScreenshotsLabel, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                        Text("Prevent screenshots & screen recording (default OFF so sharing receipts stays easy)", fontSize = 11.5.sp, color = c.textMuted)
+                    }
+                    Switch(
+                        checked = blockScreenshots,
+                        onCheckedChange = { SecurityVault.setBlockScreenshots(context, it) },
+                        modifier = Modifier.testTag("switch_block_screenshots")
+                    )
+                }
+            }
+        }
+
+        // Last Verified Restore Summary Card (S7)
+        lastVerifiedRestore?.let { restored ->
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = c.card),
+                border = BorderStroke(1.dp, c.greenBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("last_verified_restore_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Verified, contentDescription = null, tint = c.greenPrimary, modifier = Modifier.size(18.dp))
+                        Text("Last Verified Restore", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.greenPrimary)
+                    }
+                    Text(
+                        text = "${LedgerDateFormatter.formatDateTimeWithYear(restored.timestampMillis)} • ${restored.sourceLabel}",
+                        fontSize = 12.sp,
+                        color = c.textSecondary
+                    )
+                    Text(
+                        text = "${restored.customerCount} customers • ${restored.transactionCount} entries • ${restored.expenseCount} expenses • ${restored.imageCount} images",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textPrimary
+                    )
+                }
+            }
+        }
+    }
+
+    if (showTwoFactorSheet) {
+        TwoFactorSetupSheet(
+            mode = twoFactorMode,
+            verifiedExistingPassphrase = verifiedPassphraseForRotate,
+            authViewModel = authViewModel,
+            dailyExpenseViewModel = dailyExpenseViewModel,
+            onCompleted = {
+                showTwoFactorSheet = false
+                verifiedPassphraseForRotate = null
+            },
+            onDismiss = {
+                showTwoFactorSheet = false
+                verifiedPassphraseForRotate = null
+            }
+        )
+    }
+
+    pendingS6Action?.let { action ->
+        val (title, desc, allowBio) = when (action) {
+            "CHANGE_PASSPHRASE" -> Triple(
+                "Verify Current Passphrase",
+                "Enter your current backup passphrase or recovery code before setting a new passphrase.",
+                true
+            )
+            "ROTATE_RECOVERY" -> Triple(
+                "Generate New Recovery Code",
+                "Enter your current backup passphrase to invalidate your old recovery code and create a new 24-character code.",
+                false
+            )
+            else -> Triple(
+                "Disable Backup Encryption?",
+                "Verify your identity before turning off backup encryption. Future backups will not be encrypted.",
+                true
+            )
+        }
+        SensitiveActionAuthDialog(
+            actionTitle = title,
+            actionDescription = desc,
+            allowBiometricConvenience = allowBio,
+            onVerified = { verifiedPass ->
+                pendingS6Action = null
+                when (action) {
+                    "CHANGE_PASSPHRASE" -> {
+                        twoFactorMode = TwoFactorSetupMode.CREATE_OR_UPDATE
+                        verifiedPassphraseForRotate = null
+                        showTwoFactorSheet = true
+                    }
+                    "ROTATE_RECOVERY" -> {
+                        if (!verifiedPass.isNullOrBlank()) {
+                            twoFactorMode = TwoFactorSetupMode.ROTATE_RECOVERY_ONLY
+                            verifiedPassphraseForRotate = verifiedPass
+                            showTwoFactorSheet = true
+                        } else {
+                            Toast.makeText(context, "Passphrase required to regenerate recovery code.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    "DISABLE_ENCRYPTION" -> {
+                        SecurityVault.disableProtection(context)
+                        Toast.makeText(context, "Backup encryption disabled.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { pendingS6Action = null }
+        )
     }
 
     if (showPinDialog) {
@@ -468,12 +766,16 @@ fun NotificationsSettingsSubScreen(
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val dueReminderEnabled by AppPreferencesManager.dueReminderEnabledFlow.collectAsStateWithLifecycle()
+    val autoDueSmsEnabled by AppPreferencesManager.autoDueSmsEnabledFlow.collectAsStateWithLifecycle()
     val reminderHour by AppPreferencesManager.dueReminderHourFlow.collectAsStateWithLifecycle()
     val reminderMinute by AppPreferencesManager.dueReminderMinuteFlow.collectAsStateWithLifecycle()
-    val customerSummaries by (dailyExpenseViewModel?.customerSummaries?.collectAsStateWithLifecycle()
+    val customerSummaries by (dailyExpenseViewModel?.dueCustomersFlow?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(emptyList()) })
 
     var showTimePickerDialog by remember { mutableStateOf(false) }
+    var smsPermissionGranted by remember { mutableStateOf(DueReminderHelper.canSendSms(context)) }
+    var isSendingDueSms by remember { mutableStateOf(false) }
+    var smsDispatchCounter by remember { mutableIntStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -487,11 +789,33 @@ fun NotificationsSettingsSubScreen(
         }
     }
 
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        smsPermissionGranted = granted || DueReminderHelper.canSendSms(context)
+        if (smsPermissionGranted) {
+            AppPreferencesManager.setAutoDueSmsEnabled(context, true)
+            Toast.makeText(
+                context,
+                "Auto-Send Due SMS enabled for customers with an added phone number.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            AppPreferencesManager.setAutoDueSmsEnabled(context, false)
+            Toast.makeText(
+                context,
+                "SMS permission denied. You can still tap the SMS or WhatsApp buttons below to send manually.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     val dueCustomers = remember(customerSummaries) {
         customerSummaries
             .filter { it.customer.collectDueDate != null }
             .sortedBy { it.customer.collectDueDate }
     }
+    val shopDisplayName = remember(context) { DueReminderHelper.getShopDisplayName(context) }
 
     SettingsSubScreenScaffold(
         title = s.notificationsTitle,
@@ -567,6 +891,90 @@ fun NotificationsSettingsSubScreen(
 
                 HorizontalDivider(color = c.border.copy(alpha = 0.6f))
 
+                // Auto-Send Due Reminder SMS Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (dueReminderEnabled) 1f else 0.55f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = c.greenTint,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Sms, contentDescription = null, tint = c.greenPrimary, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.padding(end = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Auto-Send Due SMS", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                                val smsBadge = when {
+                                    autoDueSmsEnabled && smsPermissionGranted -> "ACTIVE"
+                                    autoDueSmsEnabled -> "PERMISSION"
+                                    else -> "OFF"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = when {
+                                        autoDueSmsEnabled && smsPermissionGranted -> c.greenTint
+                                        autoDueSmsEnabled -> c.amberTint
+                                        else -> c.cardElevated
+                                    }
+                                ) {
+                                    Text(
+                                        text = smsBadge,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = when {
+                                            autoDueSmsEnabled && smsPermissionGranted -> c.greenPrimary
+                                            autoDueSmsEnabled -> c.amberAccent
+                                            else -> c.textMuted
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Automatically SMS customers' added mobile number once per day when due (carrier SMS rates apply)",
+                                fontSize = 11.5.sp,
+                                color = c.textMuted
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = autoDueSmsEnabled,
+                        enabled = dueReminderEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                if (DueReminderHelper.canSendSms(context)) {
+                                    smsPermissionGranted = true
+                                    AppPreferencesManager.setAutoDueSmsEnabled(context, true)
+                                } else {
+                                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                }
+                            } else {
+                                AppPreferencesManager.setAutoDueSmsEnabled(context, false)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = c.greenPrimary,
+                            uncheckedThumbColor = c.textMuted,
+                            uncheckedTrackColor = c.border,
+                            disabledCheckedTrackColor = c.greenPrimary.copy(alpha = 0.4f),
+                            disabledUncheckedTrackColor = c.border.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.testTag("switch_auto_due_sms")
+                    )
+                }
+
+                HorizontalDivider(color = c.border.copy(alpha = 0.6f))
+
                 // Daily Reminder Time Row
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -608,6 +1016,64 @@ fun NotificationsSettingsSubScreen(
                     }
                 }
 
+                val actionableDueCount = remember(dueCustomers) {
+                    dueCustomers.count {
+                        it.customer.reminderEnabled &&
+                            DueReminderHelper.isDueOrOverdue(it.customer.collectDueDate) &&
+                            it.netBalance > 0.01
+                    }
+                }
+
+                if (dueReminderEnabled && actionableDueCount > 0) {
+                    Button(
+                        onClick = {
+                            if (!DueReminderHelper.canSendSms(context)) {
+                                smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                            } else {
+                                if (!autoDueSmsEnabled) {
+                                    AppPreferencesManager.setAutoDueSmsEnabled(context, true)
+                                }
+                                isSendingDueSms = true
+                                dailyExpenseViewModel?.sendDueSmsRemindersNow { res ->
+                                    isSendingDueSms = false
+                                    smsDispatchCounter += 1
+                                    val msg = buildString {
+                                        append("SMS sent to ${res.sentCount} of ${res.dueCount} due customer(s).")
+                                        if (res.skippedAlreadySentCount > 0) append(" ${res.skippedAlreadySentCount} already sent today.")
+                                        if (res.skippedNoPhoneCount > 0) append(" ${res.skippedNoPhoneCount} missing phone number.")
+                                        if (res.failedCount > 0) append(" ${res.failedCount} failed.")
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        enabled = !isSendingDueSms,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("send_due_sms_now_button")
+                    ) {
+                        if (isSendingDueSms) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Default.Sms, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isSendingDueSms) "Sending Due SMS..." else "Send Due SMS Now ($actionableDueCount)",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = c.cardElevated,
@@ -615,9 +1081,9 @@ fun NotificationsSettingsSubScreen(
                 ) {
                     Text(
                         text = if (dueReminderEnabled) {
-                            "Daily notifications fire once per day only for enabled customers whose due date has arrived and balance is pending."
+                            "Daily reminders fire once per day for enabled customers whose due date has arrived and balance is pending. Auto-Send SMS sends at most once per day per customer."
                         } else {
-                            "Master switch is OFF. Turn it ON to schedule daily due-date notifications and control individual customers."
+                            "Master switch is OFF. Turn it ON to schedule daily due-date notifications, auto-SMS, and control individual customers."
                         },
                         fontSize = 11.5.sp,
                         color = c.textSecondary,
@@ -692,7 +1158,16 @@ fun NotificationsSettingsSubScreen(
                         val dueMillis = cust.collectDueDate ?: 0L
                         val isOverdueOrToday = DueReminderHelper.isDueOrOverdue(dueMillis) && summary.netBalance > 0.01
                         val balanceText = String.format(Locale.US, "₹%,.0f", kotlin.math.abs(summary.netBalance))
-                        val reminderMsg = DueReminderHelper.buildReminderMessage(cust.name, summary.netBalance, cust.collectDueDate)
+                        val reminderMsg = DueReminderHelper.buildReminderMessage(
+                            customerName = cust.name,
+                            netBalance = summary.netBalance,
+                            dueDateMillis = cust.collectDueDate,
+                            businessName = shopDisplayName
+                        )
+                        val hasValidPhone = DueReminderHelper.hasValidPhoneNumber(cust.mobileNumber)
+                        val smsSentToday = remember(cust.id, smsDispatchCounter) {
+                            AppPreferencesManager.wasDueSmsSentToday(context, cust.id)
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -709,7 +1184,7 @@ fun NotificationsSettingsSubScreen(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = cust.name,
                                         fontSize = 14.sp,
@@ -726,6 +1201,35 @@ fun NotificationsSettingsSubScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hasValidPhone) Icons.Default.Phone else Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = if (hasValidPhone) c.textMuted else c.amberAccent,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (hasValidPhone) cust.mobileNumber else "No phone number added",
+                                            fontSize = 10.5.sp,
+                                            color = if (hasValidPhone) c.textMuted else c.amberAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (smsSentToday) {
+                                            Surface(shape = RoundedCornerShape(4.dp), color = c.greenTint) {
+                                                Text(
+                                                    text = "SMS Sent Today",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = c.greenPrimary,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 // User-initiated WhatsApp tap-to-send
@@ -750,7 +1254,7 @@ fun NotificationsSettingsSubScreen(
                                     )
                                 }
 
-                                // User-initiated SMS tap-to-send via ACTION_SENDTO (Play Policy compliant)
+                                // User-initiated SMS tap-to-send via ACTION_SENDTO (zero permission fallback)
                                 IconButton(
                                     onClick = {
                                         try {

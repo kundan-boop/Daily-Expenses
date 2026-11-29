@@ -331,10 +331,7 @@ fun AddCustomerDialog(
                             Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.greenPrimary)
                             Spacer(modifier = Modifier.width(8.dp))
                             val dateText = if (collectDueDate != null) {
-                                val sdf = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).apply {
-                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                }
-                                "Due: " + sdf.format(java.util.Date(collectDueDate!!))
+                                "Due: " + com.example.utils.LedgerDateFormatter.formatDateUtc(collectDueDate!!)
                             } else {
                                 "Set Collect Due Date (Optional)"
                             }

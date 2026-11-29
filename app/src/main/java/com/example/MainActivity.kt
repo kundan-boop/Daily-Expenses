@@ -1,7 +1,6 @@
 package com.example
 
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -31,7 +30,6 @@ import com.example.ui.theme.DailyExpenseTheme
 import com.example.utils.AppPreferencesManager
 import com.example.utils.BackupManager
 import com.example.utils.ThemeMode
-import com.google.firebase.FirebaseApp
 
 class MainActivity : FragmentActivity() {
 
@@ -39,18 +37,15 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this)
-            }
-        } catch (e: Exception) {
-            Log.e("MainActivity", "FirebaseApp init error: ${e.message}")
-        }
 
-        // Auto re-lock app and trigger backup (only if data changed) whenever app is backgrounded or closed
+        // Auto re-lock app (respecting SecurityVault timeout) and trigger backup whenever backgrounded
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                authViewModel.onAppForegrounded()
+            }
+
             override fun onStop(owner: LifecycleOwner) {
-                authViewModel.lockApp()
+                authViewModel.onAppBackgrounded()
                 BackupManager.performAutoBackupOnAppClose(applicationContext)
             }
         })
@@ -59,12 +54,17 @@ class MainActivity : FragmentActivity() {
         setContent {
             val themeMode by AppPreferencesManager.themeModeFlow.collectAsStateWithLifecycle()
             val dbStartupState by DatabaseSafetyManager.startupState.collectAsStateWithLifecycle()
+            val hideRecentsPreview by com.example.security.SecurityVault.hideRecentsPreviewFlow.collectAsStateWithLifecycle()
+            val blockScreenshots by com.example.security.SecurityVault.blockScreenshotsFlow.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val useDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
+
+            val trustGateVisible by authViewModel.trustGateVisible.collectAsStateWithLifecycle()
+            val trustRemainingSeconds by authViewModel.trustRemainingSeconds.collectAsStateWithLifecycle()
 
             LaunchedEffect(Unit) {
                 DatabaseSafetyManager.ensurePreparedAndVerified(applicationContext)
@@ -76,30 +76,49 @@ class MainActivity : FragmentActivity() {
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = false
                     controller.isAppearanceLightNavigationBars = !useDarkTheme
+
+                    val secureFlagRequired = blockScreenshots ||
+                        (hideRecentsPreview && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU)
+                    if (secureFlagRequired) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        setRecentsScreenshotEnabled(!hideRecentsPreview && !blockScreenshots)
+                    }
                 }
             }
             DailyExpenseTheme(darkTheme = useDarkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    when (val state = dbStartupState) {
-                        is DbStartupState.Checking -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
+                    if (trustGateVisible) {
+                        com.example.ui.screens.security.StartupTrustScreen(
+                            authViewModel = authViewModel,
+                            remainingSeconds = trustRemainingSeconds,
+                            onTapToContinue = { authViewModel.skipTrustGate() }
+                        )
+                    } else {
+                        when (val state = dbStartupState) {
+                            is DbStartupState.Checking -> {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
                             }
-                        }
 
-                        is DbStartupState.MigrationFailed -> {
-                            DatabaseRecoveryScreen(
-                                state = state,
-                                onRetry = {},
-                                onRestoreCompleted = {}
-                            )
-                        }
+                            is DbStartupState.MigrationFailed -> {
+                                DatabaseRecoveryScreen(
+                                    state = state,
+                                    onRetry = {},
+                                    onRestoreCompleted = {}
+                                )
+                            }
 
-                        is DbStartupState.Ready -> {
-                            MainContainer(authViewModel = authViewModel)
+                            is DbStartupState.Ready -> {
+                                MainContainer(authViewModel = authViewModel)
+                            }
                         }
                     }
                 }

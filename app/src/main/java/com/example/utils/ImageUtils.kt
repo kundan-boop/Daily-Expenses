@@ -174,14 +174,32 @@ object ImageUtils {
         }
     }
 
-    fun cleanupTempCacheFiles(context: Context) {
+    fun cleanupTempCacheFiles(context: Context, maxTempBytes: Long = 48L * 1024L * 1024L) {
         try {
-            val cacheFiles = context.cacheDir.listFiles() ?: emptyArray()
             val now = System.currentTimeMillis()
             val oneDayMillis = 24 * 60 * 60 * 1000L
-            cacheFiles.forEach { file ->
-                if (file.isFile && (now - file.lastModified() > oneDayMillis)) {
-                    file.delete()
+            val dirs = listOfNotNull(context.cacheDir, context.externalCacheDir)
+            val remainingFiles = mutableListOf<File>()
+            dirs.forEach { dir ->
+                dir.listFiles()?.forEach { file ->
+                    if (file.name == "coil_image_cache") return@forEach
+                    if (file.isFile) {
+                        if (now - file.lastModified() > oneDayMillis) {
+                            file.delete()
+                        } else {
+                            remainingFiles.add(file)
+                        }
+                    }
+                }
+            }
+            var totalSize = remainingFiles.sumOf { it.length() }
+            if (totalSize > maxTempBytes) {
+                remainingFiles.sortedBy { it.lastModified() }.forEach { file ->
+                    if (totalSize <= maxTempBytes) return@forEach
+                    val len = file.length()
+                    if (file.delete()) {
+                        totalSize -= len
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -232,6 +250,18 @@ object ImageUtils {
             return
         }
         try {
+            val activeNames = HashSet<String>(activePaths.size * 2)
+            activePaths.forEach { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty()) {
+                    activeNames.add(trimmed)
+                    val slashIdx = trimmed.lastIndexOf('/')
+                    if (slashIdx >= 0 && slashIdx + 1 < trimmed.length) {
+                        activeNames.add(trimmed.substring(slashIdx + 1))
+                    }
+                }
+            }
+
             val attachmentsDir = File(context.filesDir, "attachments")
             val photosDir = File(context.filesDir, "profile_photos")
             val minAgeMs = 10 * 60 * 1000L
@@ -241,13 +271,12 @@ object ImageUtils {
                 if (dir.exists() && dir.isDirectory) {
                     dir.listFiles()?.forEach { file ->
                         val isOldEnough = (now - file.lastModified()) > minAgeMs
-                        val fileName = file.name
-                        val absPath = file.absolutePath
-                        val isReferenced = activePaths.any { path ->
-                            path.contains(fileName) || path.contains(absPath)
-                        }
-                        if (isOldEnough && !isReferenced) {
-                            file.delete()
+                        if (isOldEnough) {
+                            val fileName = file.name
+                            val absPath = file.absolutePath
+                            if (!activeNames.contains(absPath) && !activeNames.contains(fileName)) {
+                                file.delete()
+                            }
                         }
                     }
                 }
@@ -258,6 +287,7 @@ object ImageUtils {
     }
 
     fun extractImagesFromPdf(context: Context, pdfUri: Uri): List<String> {
+        PdfImportEngine.initPdfBoxIfNeeded(context)
         val extractedPaths = mutableListOf<String>()
         var inputStream: InputStream? = null
         var document: com.tom_roush.pdfbox.pdmodel.PDDocument? = null

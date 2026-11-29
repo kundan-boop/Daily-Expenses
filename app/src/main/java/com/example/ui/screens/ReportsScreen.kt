@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,8 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -26,11 +23,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.MonthTotalCountTuple
 import com.example.ui.DailyExpenseViewModel
 import com.example.ui.theme.*
+import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
-import java.text.SimpleDateFormat
-import java.util.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -41,28 +39,19 @@ fun ReportsScreen(
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
-    val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
-    val allExpenses by viewModel.allExpenses.collectAsStateWithLifecycle()
 
-    var selectedReportMonthYear by remember { mutableStateOf("2026-07") } // YYYY-MM
+    var selectedReportMonthYear by remember { mutableStateOf(LedgerDateFormatter.formatCurrentMonthYearKey()) } // YYYY-MM
     var showMonthPickerModal by remember { mutableStateOf(false) }
+    var isGeneratingPdf by remember { mutableStateOf(false) }
 
-    val monthExpenses = allExpenses.filter { it.monthYear == selectedReportMonthYear }
-    val monthExpensesTotal = monthExpenses.sumOf { it.amount }
+    val monthStats by remember(selectedReportMonthYear) {
+        viewModel.observeMonthExpenseTotalAndCount(selectedReportMonthYear)
+    }.collectAsStateWithLifecycle(initialValue = MonthTotalCountTuple(0.0, 0))
 
-    val totalPaid = allTransactions.filter { it.transactionType == "I_PAID" }.sumOf { it.amount }
-    val totalReceived = allTransactions.filter { it.transactionType == "I_RECEIVED" }.sumOf { it.amount }
-
-    fun formatReadableMonth(ym: String): String {
-        return try {
-            val sdfIn = SimpleDateFormat("yyyy-MM", Locale.getDefault())
-            val sdfOut = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-            val d = sdfIn.parse(ym)
-            if (d != null) sdfOut.format(d) else ym
-        } catch (e: Exception) {
-            ym
-        }
+    val readableMonth = remember(selectedReportMonthYear) {
+        LedgerDateFormatter.formatReadableMonthYear(selectedReportMonthYear)
     }
 
     Column(
@@ -135,7 +124,7 @@ fun ReportsScreen(
                     Column {
                         Text("Select Report Month", fontSize = 12.sp, color = c.textMuted, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = formatReadableMonth(selectedReportMonthYear),
+                            text = readableMonth,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = c.greenPrimary
@@ -165,7 +154,7 @@ fun ReportsScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "Statement for ${formatReadableMonth(selectedReportMonthYear)}",
+                        text = "Statement for $readableMonth",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = c.textPrimary
@@ -173,9 +162,9 @@ fun ReportsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    SummaryRow(title = "Monthly Expense Items", amount = monthExpenses.size.toDouble(), color = c.textPrimary, isCount = true)
+                    SummaryRow(title = "Monthly Expense Items", amount = monthStats.entryCount.toDouble(), color = c.textPrimary, isCount = true)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = c.divider)
-                    SummaryRow(title = s.totalSpent, amount = monthExpensesTotal, color = c.redDebit)
+                    SummaryRow(title = s.totalSpent, amount = monthStats.totalAmount, color = c.redDebit)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = c.divider)
                     SummaryRow(title = "Overall Outstanding (${s.youllGet})", amount = dashboardSummary.totalYouWillReceive, color = c.greenPrimary)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = c.divider)
@@ -185,33 +174,34 @@ fun ReportsScreen(
 
             // Download / Export Month Report Action
             Button(
+                enabled = !isGeneratingPdf,
                 onClick = {
-                    try {
-                        val readableMonth = formatReadableMonth(selectedReportMonthYear)
-                        val pdfFile = com.example.utils.PdfReportExporter.generateMonthlyReportPdf(
-                            context = context,
-                            monthPeriodStr = readableMonth,
-                            monthExpensesTotal = monthExpensesTotal,
-                            monthExpenses = monthExpenses,
-                            totalYouWillReceive = dashboardSummary.totalYouWillReceive,
-                            totalYouNeedToPay = dashboardSummary.totalYouNeedToPay,
-                            totalCustomersCount = dashboardSummary.totalCustomersCount
-                        )
-                        val pdfUri = androidx.core.content.FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            pdfFile
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/pdf"
-                            putExtra(Intent.EXTRA_STREAM, pdfUri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Financial Report - $readableMonth")
-                            putExtra(Intent.EXTRA_TEXT, "Daily Expense & Ledger – Monthly Financial Statement PDF for $readableMonth")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    scope.launch {
+                        isGeneratingPdf = true
+                        try {
+                            val pdfFile = viewModel.exportMonthlyReportPdf(
+                                context = context,
+                                monthYear = selectedReportMonthYear,
+                                readableMonthLabel = readableMonth
+                            )
+                            val pdfUri = androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                pdfFile
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                                putExtra(Intent.EXTRA_SUBJECT, "Financial Report - $readableMonth")
+                                putExtra(Intent.EXTRA_TEXT, "Daily Expense & Ledger – Monthly Financial Statement PDF for $readableMonth")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Download / Share $readableMonth Report PDF"))
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Error generating PDF report: ${e.message}", Toast.LENGTH_SHORT).show()
+                        } finally {
+                            isGeneratingPdf = false
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Download / Share $readableMonth Report PDF"))
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "Error generating PDF report: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary),
@@ -220,10 +210,18 @@ fun ReportsScreen(
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Default.Download, contentDescription = null, tint = Color.White)
+                if (isGeneratingPdf) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = Color.White)
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Download ${formatReadableMonth(selectedReportMonthYear)} Report PDF",
+                    text = if (isGeneratingPdf) "Generating PDF..." else "Download $readableMonth Report PDF",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,

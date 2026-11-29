@@ -69,7 +69,7 @@ fun ShareSettingsSubScreen(
                 6. 🧾 Monthly Shop Expenses with Compressed Bill Receipts
                 7. 📄 Multi-PDF Import & Custom Period PDF Statement Export
                 8. 🖼️ Full-Screen Zoomable Receipt Gallery & Album Download
-                9. ☁️ 7-Day Google Drive & Firebase Cloud Backups + JSON Restore
+                9. ☁️ 7-Day Local & Google Drive Backups + JSON Restore
                 10. 🔒 Biometric / 4-Digit PIN Lock, Dark Mode & Multi-Language (EN/HI/GU)
 
                 Download and install the attached APK to manage your shop ledger effortlessly!
@@ -203,8 +203,8 @@ fun ShareSettingsSubScreen(
                         icon = Icons.Default.CloudDone,
                         iconBg = c.blueTint,
                         iconTint = c.blueAccent,
-                        title = "Dual 7-Day Cloud Backups & App Lock",
-                        subtitle = "Google Drive & Firebase snapshots, Biometric/PIN lock, Dark Mode & EN/HI/GU languages"
+                        title = "7-Day Local & Google Drive Backups + App Lock",
+                        subtitle = "Automated 7-day device & Google Drive backups, Biometric/PIN lock, Dark Mode & EN/HI/GU languages"
                     )
                 }
 
