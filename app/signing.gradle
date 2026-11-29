@@ -16,6 +16,12 @@ project.android {
         defaultConfig.versionName = ciVersionName
     }
 
+    def debugCfg = signingConfigs.findByName("debugConfig")
+    if (debugCfg != null) {
+        debugCfg.enableV1Signing = true
+        debugCfg.enableV2Signing = true
+    }
+
     def ciKeystorePath = System.getenv("CI_KEYSTORE_PATH")?.trim()
     def ciKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
     def ciKeyAlias = System.getenv("KEY_ALIAS")?.trim()
@@ -32,8 +38,24 @@ project.android {
         ciReleaseSigning.storePassword = ciKeystorePassword
         ciReleaseSigning.keyAlias = ciKeyAlias
         ciReleaseSigning.keyPassword = ciKeyPassword
+        ciReleaseSigning.enableV1Signing = true
+        ciReleaseSigning.enableV2Signing = true
 
         buildTypes.getByName("debug").signingConfig = ciReleaseSigning
         buildTypes.getByName("release").signingConfig = ciReleaseSigning
+    } else {
+        def customReleaseKsPath = System.getenv("KEYSTORE_PATH")?.trim()
+        def hasCustomReleaseKs = (customReleaseKsPath &&
+            project.file(customReleaseKsPath).exists() &&
+            System.getenv("STORE_PASSWORD") &&
+            System.getenv("KEY_PASSWORD")) ||
+            (rootProject.file("my-upload-key.jks").exists() &&
+                System.getenv("STORE_PASSWORD") &&
+                System.getenv("KEY_PASSWORD"))
+
+        if (!hasCustomReleaseKs && debugCfg != null && rootProject.file("debug.keystore").exists()) {
+            buildTypes.getByName("release").signingConfig = debugCfg
+        }
     }
 }
+

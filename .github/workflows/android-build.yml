@@ -56,6 +56,8 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          REPO_KS="${GITHUB_WORKSPACE}/signing/dailyexpense.jks"
+          REPO_PASS_FILE="${GITHUB_WORKSPACE}/signing/keystore-password.txt"
           if [ -n "${SECRET_KEYSTORE_BASE64:-}" ] && [ -n "${SECRET_KEYSTORE_PASSWORD:-}" ] && [ -n "${SECRET_KEY_ALIAS:-}" ] && [ -n "${SECRET_KEY_PASSWORD:-}" ]; then
             echo "Using permanent keystore from GitHub Actions Secrets."
             KEYSTORE_FILE="${{ runner.temp }}/dailyexpense.jks"
@@ -69,74 +71,42 @@ jobs:
             echo "KEYSTORE_PASSWORD=${SECRET_KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
             echo "KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "${GITHUB_ENV}"
             echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "${GITHUB_ENV}"
-          else
-            PRIVATE=$(gh api "repos/${{ github.repository }}" --jq .private 2>/dev/null || echo "unknown")
-            if [ "${PRIVATE}" = "true" ]; then
-              mkdir -p signing
-              REPO_KS="${GITHUB_WORKSPACE}/signing/dailyexpense.jks"
-              REPO_PASS_FILE="${GITHUB_WORKSPACE}/signing/keystore-password.txt"
-
-              if [ ! -f "${REPO_KS}" ] || [ ! -s "${REPO_PASS_FILE}" ]; then
-                echo "Creating permanent signing keystore in signing/dailyexpense.jks (one-time)..."
-                PASS=$(openssl rand -hex 16)
-                echo "::add-mask::${PASS}"
-                rm -f "${REPO_KS}"
-                keytool -genkeypair -v \
-                  -keystore "${REPO_KS}" \
-                  -alias dailyexpense \
-                  -keyalg RSA -keysize 2048 -validity 10000 \
-                  -storepass "${PASS}" -keypass "${PASS}" \
-                  -dname "CN=Daily Expenses Ledger, O=DailyExpense, C=IN"
-                printf '%s' "${PASS}" > "${REPO_PASS_FILE}"
-
-                git config user.name "github-actions[bot]"
-                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                git add signing/dailyexpense.jks signing/keystore-password.txt
-                git commit -m "chore: add permanent signing keystore [skip ci]"
-                if ! (git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"); then
-                  echo "::error::Could not push signing/dailyexpense.jks to the repository. Enable 'Read and write permissions' under Settings -> Actions -> General -> Workflow permissions, then re-run."
-                  exit 1
-                fi
-                echo "Created and saved permanent keystore in signing/dailyexpense.jks." >> "${GITHUB_STEP_SUMMARY}"
-              else
-                echo "Reusing existing permanent keystore from signing/dailyexpense.jks."
-              fi
-
-              PASS=$(tr -d '\r\n' < "${REPO_PASS_FILE}")
-              echo "::add-mask::${PASS}"
-              keytool -list -keystore "${REPO_KS}" -alias dailyexpense -storepass "${PASS}" >/dev/null
-              echo "CI_KEYSTORE_PATH=${REPO_KS}" >> "${GITHUB_ENV}"
-              echo "KEYSTORE_PASSWORD=${PASS}" >> "${GITHUB_ENV}"
-              echo "KEY_ALIAS=dailyexpense" >> "${GITHUB_ENV}"
-              echo "KEY_PASSWORD=${PASS}" >> "${GITHUB_ENV}"
-            elif [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
-              echo "::notice::Public repository without GitHub Secrets: signing consistently with repository debug.keystore.base64 so every APK shares the exact same certificate (matching AI Studio builds). For Play Store / private release signing, add the 4 signing secrets or make the repo private."
-              KEYSTORE_FILE="${{ runner.temp }}/dailyexpense.jks"
-              tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${KEYSTORE_FILE}"
-              if [ ! -s "${KEYSTORE_FILE}" ]; then
-                echo "::error::Decoded debug.keystore.base64 is empty."
-                exit 1
-              fi
-              keytool -list -keystore "${KEYSTORE_FILE}" -alias androiddebugkey -storepass android >/dev/null
-              echo "CI_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
-              echo "KEYSTORE_PASSWORD=android" >> "${GITHUB_ENV}"
-              echo "KEY_ALIAS=androiddebugkey" >> "${GITHUB_ENV}"
-              echo "KEY_PASSWORD=android" >> "${GITHUB_ENV}"
-            else
-              echo "::notice::Public repository without GitHub Secrets and debug.keystore.base64 omitted from GitHub export: decoding consistent AI Studio debug certificate (SHA-1 80:FE:43:A8:...) so updates install in-place cleanly."
-              KEYSTORE_FILE="${{ runner.temp }}/dailyexpense.jks"
-              B64_FALLBACK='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'
-              printf '%s' "${B64_FALLBACK}" | base64 --decode > "${KEYSTORE_FILE}"
-              if [ ! -s "${KEYSTORE_FILE}" ]; then
-                echo "::error::Decoded fallback keystore is empty."
-                exit 1
-              fi
-              keytool -list -keystore "${KEYSTORE_FILE}" -alias androiddebugkey -storepass android >/dev/null
-              echo "CI_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
-              echo "KEYSTORE_PASSWORD=android" >> "${GITHUB_ENV}"
-              echo "KEY_ALIAS=androiddebugkey" >> "${GITHUB_ENV}"
-              echo "KEY_PASSWORD=android" >> "${GITHUB_ENV}"
+          elif [ -f "${REPO_KS}" ] && [ -s "${REPO_PASS_FILE}" ]; then
+            echo "Reusing existing permanent keystore from signing/dailyexpense.jks."
+            PASS=$(tr -d '\r\n' < "${REPO_PASS_FILE}")
+            echo "::add-mask::${PASS}"
+            keytool -list -keystore "${REPO_KS}" -alias dailyexpense -storepass "${PASS}" >/dev/null
+            echo "CI_KEYSTORE_PATH=${REPO_KS}" >> "${GITHUB_ENV}"
+            echo "KEYSTORE_PASSWORD=${PASS}" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=dailyexpense" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=${PASS}" >> "${GITHUB_ENV}"
+          elif [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+            echo "Signing with consistent repository debug.keystore.base64 (SHA-1 80:FE:43:A8:...) so updates over existing AI Studio and GitHub APKs install in-place cleanly."
+            KEYSTORE_FILE="${{ runner.temp }}/dailyexpense.jks"
+            tr -d '\r\n ' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${KEYSTORE_FILE}"
+            if [ ! -s "${KEYSTORE_FILE}" ]; then
+              echo "::error::Decoded debug.keystore.base64 is empty."
+              exit 1
             fi
+            keytool -list -keystore "${KEYSTORE_FILE}" -alias androiddebugkey -storepass android >/dev/null
+            echo "CI_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+            echo "KEYSTORE_PASSWORD=android" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=androiddebugkey" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=android" >> "${GITHUB_ENV}"
+          else
+            echo "Signing with consistent fallback AI Studio certificate (SHA-1 80:FE:43:A8:...) so updates install in-place cleanly."
+            KEYSTORE_FILE="${{ runner.temp }}/dailyexpense.jks"
+            B64_FALLBACK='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'
+            printf '%s' "${B64_FALLBACK}" | base64 --decode > "${KEYSTORE_FILE}"
+            if [ ! -s "${KEYSTORE_FILE}" ]; then
+              echo "::error::Decoded fallback keystore is empty."
+              exit 1
+            fi
+            keytool -list -keystore "${KEYSTORE_FILE}" -alias androiddebugkey -storepass android >/dev/null
+            echo "CI_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+            echo "KEYSTORE_PASSWORD=android" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=androiddebugkey" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=android" >> "${GITHUB_ENV}"
           fi
 
       - name: Compute Monotonic Version Code & Version Name
@@ -236,16 +206,23 @@ jobs:
 
           if [ -f app/signing.gradle ] && grep -q "signing.gradle" app/build.gradle.kts; then
             cp "${SRC_APK}" "${OUT_APK}"
+            "${ZIPALIGN}" -c -P 16 4 "${OUT_APK}"
           else
-            "${ZIPALIGN}" -p -f 4 "${SRC_APK}" "${OUT_DIR}/aligned.apk"
+            "${ZIPALIGN}" -P 16 -f 4 "${SRC_APK}" "${OUT_DIR}/aligned.apk"
             "${APKSIGNER}" sign \
               --ks "${CI_KEYSTORE_PATH}" \
               --ks-key-alias "${KEY_ALIAS}" \
               --ks-pass env:KEYSTORE_PASSWORD \
               --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
               --out "${OUT_APK}" "${OUT_DIR}/aligned.apk"
             rm -f "${OUT_DIR}/aligned.apk"
           fi
+
+          APK_BYTES=$(stat -c "%s" "${OUT_APK}")
+          echo "Built APK size: ${APK_BYTES} bytes"
 
           echo "=== APK Package Metadata ==="
           PKG_LINE=""
