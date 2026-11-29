@@ -204,11 +204,20 @@ jobs:
           AAPT2="${BUILD_TOOLS_DIR}/aapt2"
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
 
+          ZIPALIGN_HELP=$("${ZIPALIGN}" 2>&1 || true)
+          if printf '%s' "${ZIPALIGN_HELP}" | grep -q -- "-P <pagesize_kb>"; then
+            ALIGN_FLAG="-P 16"
+          else
+            ALIGN_FLAG="-p"
+          fi
+
           if [ -f app/signing.gradle ] && grep -q "signing.gradle" app/build.gradle.kts; then
             cp "${SRC_APK}" "${OUT_APK}"
-            "${ZIPALIGN}" -c -P 16 4 "${OUT_APK}"
+            # shellcheck disable=SC2086
+            "${ZIPALIGN}" -c ${ALIGN_FLAG} 4 "${OUT_APK}"
           else
-            "${ZIPALIGN}" -P 16 -f 4 "${SRC_APK}" "${OUT_DIR}/aligned.apk"
+            # shellcheck disable=SC2086
+            "${ZIPALIGN}" ${ALIGN_FLAG} -f 4 "${SRC_APK}" "${OUT_DIR}/aligned.apk"
             "${APKSIGNER}" sign \
               --ks "${CI_KEYSTORE_PATH}" \
               --ks-key-alias "${KEY_ALIAS}" \
@@ -222,7 +231,8 @@ jobs:
           fi
 
           APK_BYTES=$(stat -c "%s" "${OUT_APK}")
-          echo "Built APK size: ${APK_BYTES} bytes"
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", ${APK_BYTES}/1048576}")
+          echo "Built APK size: ${APK_BYTES} bytes (${APK_MB} MiB)"
 
           echo "=== APK Package Metadata ==="
           PKG_LINE=""
@@ -237,8 +247,8 @@ jobs:
 
           echo "=== APK Signing Certificate Fingerprint ==="
           "${APKSIGNER}" verify --verbose --print-certs "${OUT_APK}" | tee /tmp/apksigner_verify.txt
-          SHA256_LINE=$(grep -i "SHA-256" /tmp/apksigner_verify.txt || true)
-          SHA1_LINE=$(grep -i "SHA-1" /tmp/apksigner_verify.txt || true)
+          SHA256_LINE=$(grep -i "certificate SHA-256" /tmp/apksigner_verify.txt || grep -i "SHA-256" /tmp/apksigner_verify.txt || true)
+          SHA1_LINE=$(grep -i "certificate SHA-1" /tmp/apksigner_verify.txt || grep -i "SHA-1" /tmp/apksigner_verify.txt || true)
           KEYTOOL_FP=""
           if [ -n "${CI_KEYSTORE_PATH:-}" ] && [ -f "${CI_KEYSTORE_PATH}" ]; then
             KEYTOOL_FP=$(keytool -list -v -keystore "${CI_KEYSTORE_PATH}" -alias "${KEY_ALIAS}" -storepass "${KEYSTORE_PASSWORD}" 2>/dev/null | grep -E "SHA1:|SHA256:" || true)
@@ -248,6 +258,7 @@ jobs:
           {
             echo "### Build Result"
             echo "${PKG_LINE}"
+            echo "APK size: ${APK_MB} MiB (${APK_BYTES} bytes)"
             echo "${SHA1_LINE}"
             echo "${SHA256_LINE}"
             if [ -n "${KEYTOOL_FP}" ]; then
