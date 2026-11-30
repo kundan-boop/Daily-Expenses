@@ -131,18 +131,34 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
 
         File sdkDir = sdkDirectory.get().asFile
         File buildToolsRoot = new File(sdkDir, "build-tools")
-        File[] toolDirs = buildToolsRoot.listFiles({ File f -> f.isDirectory() } as FileFilter)
-        if (toolDirs == null || toolDirs.length == 0) {
+        File[] rawToolDirs = buildToolsRoot.listFiles({ File f -> f.isDirectory() } as FileFilter)
+        if (rawToolDirs == null || rawToolDirs.length == 0) {
             throw new GradleException("No Android build-tools found under ${buildToolsRoot.absolutePath}")
         }
-        File latestToolsDir = toolDirs.toList().sort { a, b -> compareVersions(a.name, b.name) }.last()
         String exeSuffix = System.getProperty("os.name").toLowerCase(Locale.US).contains("win") ? ".bat" : ""
+        List<File> candidateDirs = new ArrayList<>()
+        for (File toolDir : rawToolDirs) {
+            File candidate = new File(toolDir, "apksigner${exeSuffix}")
+            if (!candidate.exists()) {
+                candidate = new File(toolDir, "apksigner")
+            }
+            if (candidate.exists()) {
+                candidateDirs.add(toolDir)
+            }
+        }
+        if (candidateDirs.isEmpty()) {
+            throw new GradleException("apksigner not found in any build-tools directory under ${buildToolsRoot.absolutePath}")
+        }
+        File latestToolsDir = candidateDirs.get(0)
+        for (int i = 1; i < candidateDirs.size(); i++) {
+            File currentDir = candidateDirs.get(i)
+            if (compareVersions(currentDir.name, latestToolsDir.name) > 0) {
+                latestToolsDir = currentDir
+            }
+        }
         File apksigner = new File(latestToolsDir, "apksigner${exeSuffix}")
         if (!apksigner.exists()) {
             apksigner = new File(latestToolsDir, "apksigner")
-        }
-        if (!apksigner.exists()) {
-            throw new GradleException("apksigner not found in ${latestToolsDir.absolutePath}")
         }
 
         ProcessBuilder pb = new ProcessBuilder(
@@ -183,12 +199,16 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
         )
     }
 
-    private static String shaHex(byte[] bytes, String alg) {
+    static String shaHex(byte[] bytes, String alg) {
         byte[] digest = MessageDigest.getInstance(alg).digest(bytes)
-        return digest.collect { String.format(Locale.US, "%02x", it & 0xff) }.join("")
+        StringBuilder sb = new StringBuilder(digest.length * 2)
+        for (byte b : digest) {
+            sb.append(String.format(Locale.US, "%02x", b & 0xff))
+        }
+        return sb.toString()
     }
 
-    private static String extractDigest(String text, String prefix) {
+    static String extractDigest(String text, String prefix) {
         for (String line : text.readLines()) {
             int idx = line.indexOf(prefix)
             if (idx >= 0) {
@@ -198,20 +218,20 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
         return null
     }
 
-    private static String formatColonHex(String hex) {
+    static String formatColonHex(String hex) {
         return hex.toUpperCase(Locale.US).replaceAll("(.{2})(?=.)", "\$1:")
     }
 
-    private static int compareVersions(String v1, String v2) {
+    static int compareVersions(String v1, String v2) {
         String[] p1 = v1.split("[.\\-]")
         String[] p2 = v2.split("[.\\-]")
         int len = Math.max(p1.length, p2.length)
         for (int i = 0; i < len; i++) {
             int n1 = (i < p1.length && p1[i].isInteger()) ? p1[i].toInteger() : 0
             int n2 = (i < p2.length && p2[i].isInteger()) ? p2[i].toInteger() : 0
-            if (n1 != n2) return n1 <=> n2
+            if (n1 != n2) return Integer.compare(n1, n2)
         }
-        return v1 <=> v2
+        return v1.compareTo(v2)
     }
 }
 
