@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
@@ -97,6 +98,7 @@ fun HelpFaqScreen(
     val isImeVisible = WindowInsets.isImeVisible
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showInstallDiagnostics by rememberSaveable { mutableStateOf(false) }
     val expandedCategories = remember { mutableStateMapOf<String, Boolean>() }
     val expandedQuestions = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -480,10 +482,37 @@ fun HelpFaqScreen(
                                     color = c.greenPrimary
                                 )
                             }
+                            OutlinedButton(
+                                onClick = { showInstallDiagnostics = true },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, c.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("help_install_diagnostics_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = null,
+                                    tint = c.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.install_diag_open_button),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.textPrimary
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showInstallDiagnostics) {
+        InstallDiagnosticsDialog(onDismiss = { showInstallDiagnostics = false })
     }
 }

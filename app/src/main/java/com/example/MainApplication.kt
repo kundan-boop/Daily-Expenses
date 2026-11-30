@@ -23,6 +23,9 @@ class MainApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // Initialize Timber install/signature/manifest diagnostic logger first
+        com.example.diagnostics.AppTimberLogger.init(this)
+
         // Lightweight preference init; PDFBox & DB work are lazy / backgrounded
         AppPreferencesManager.init(this)
         com.example.security.SecurityVault.init(this)
@@ -31,6 +34,7 @@ class MainApplication : Application(), ImageLoaderFactory {
         DatabaseSafetyManager.prepareBeforeDatabaseOpen(this)
 
         appScope.launch {
+            com.example.diagnostics.ApkInstallDiagnosticsHandler.auditInstalledApp(this@MainApplication)
             val state = DatabaseSafetyManager.prepareAndVerifySync(this@MainApplication)
             if (state is DbStartupState.Ready) {
                 DatabaseManager.optimizeDatabase(AppDatabase.getDatabase(this@MainApplication))

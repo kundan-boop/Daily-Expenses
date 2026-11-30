@@ -1,6 +1,22 @@
 // Do not change applicationId or signing config
 // Separate Gradle script so AI Studio re-exports do not overwrite CI signing and monotonic versionCode wiring.
 
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
+
 project.android {
     def ciVersionCodeStr = System.getenv("VERSION_CODE")
     if (ciVersionCodeStr != null && ciVersionCodeStr.trim().isInteger()) {
@@ -59,3 +75,180 @@ project.android {
     }
 }
 
+abstract class VerifyApkSignatureTask extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getKeystoreFile()
+
+    @Internal
+    abstract Property<String> getStorePassword()
+
+    @Input
+    abstract Property<String> getKeyAlias()
+
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getApkDirectory()
+
+    @Internal
+    abstract DirectoryProperty getSdkDirectory()
+
+    @Input
+    abstract Property<String> getBuildTypeLabel()
+
+    @TaskAction
+    void verify() {
+        File ksFile = keystoreFile.get().asFile
+        if (!ksFile.exists()) {
+            throw new GradleException("Configured keystore file does not exist: ${ksFile.absolutePath}")
+        }
+
+        String alias = keyAlias.get()
+        String pass = storePassword.get() ?: ""
+        KeyStore ks = KeyStore.getInstance(ksFile, pass.toCharArray())
+        def chain = ks.getCertificateChain(alias)
+        def cert = (chain != null && chain.length > 0) ? chain[0] : ks.getCertificate(alias)
+        if (!(cert instanceof X509Certificate)) {
+            throw new GradleException("Alias '${alias}' not found or not an X509Certificate in keystore: ${ksFile.absolutePath}")
+        }
+        X509Certificate x509 = (X509Certificate) cert
+        byte[] encoded = x509.encoded
+        String expectedSha1 = shaHex(encoded, "SHA-1")
+        String expectedSha256 = shaHex(encoded, "SHA-256")
+
+        File dir = apkDirectory.get().asFile
+        String variant = buildTypeLabel.get()
+        File apkFile = new File(dir, "app-${variant}.apk")
+        if (!apkFile.exists()) {
+            File[] apks = dir.listFiles({ File f -> f.isFile() && f.name.endsWith(".apk") } as FileFilter)
+            if (apks != null && apks.length > 0) {
+                apkFile = apks[0]
+            }
+        }
+        if (!apkFile.exists()) {
+            throw new GradleException("Built APK not found in ${dir.absolutePath}. Run :app:assemble${variant.capitalize()} first.")
+        }
+
+        File sdkDir = sdkDirectory.get().asFile
+        File buildToolsRoot = new File(sdkDir, "build-tools")
+        File[] toolDirs = buildToolsRoot.listFiles({ File f -> f.isDirectory() } as FileFilter)
+        if (toolDirs == null || toolDirs.length == 0) {
+            throw new GradleException("No Android build-tools found under ${buildToolsRoot.absolutePath}")
+        }
+        File latestToolsDir = toolDirs.toList().sort { a, b -> compareVersions(a.name, b.name) }.last()
+        String exeSuffix = System.getProperty("os.name").toLowerCase(Locale.US).contains("win") ? ".bat" : ""
+        File apksigner = new File(latestToolsDir, "apksigner${exeSuffix}")
+        if (!apksigner.exists()) {
+            apksigner = new File(latestToolsDir, "apksigner")
+        }
+        if (!apksigner.exists()) {
+            throw new GradleException("apksigner not found in ${latestToolsDir.absolutePath}")
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(
+            apksigner.absolutePath,
+            "verify",
+            "--verbose",
+            "--print-certs",
+            apkFile.absolutePath
+        )
+        pb.redirectErrorStream(true)
+        Process proc = pb.start()
+        String output = proc.inputStream.getText("UTF-8")
+        int exitCode = proc.waitFor()
+        if (exitCode != 0 || !output.contains("Verifies")) {
+            throw new GradleException("apksigner verification failed (exit=${exitCode}) for ${apkFile.absolutePath}:\n${output}")
+        }
+
+        String actualSha1 = extractDigest(output, "certificate SHA-1 digest:")
+        String actualSha256 = extractDigest(output, "certificate SHA-256 digest:")
+        if (!actualSha1 || !actualSha256) {
+            throw new GradleException("Could not parse SHA-1/SHA-256 certificate digests from apksigner output:\n${output}")
+        }
+
+        if (!expectedSha256.equalsIgnoreCase(actualSha256) || !expectedSha1.equalsIgnoreCase(actualSha1)) {
+            throw new GradleException(
+                "APK signing signature mismatch for '${variant}'!\n" +
+                "  APK file        : ${apkFile.absolutePath}\n" +
+                "  Configured KS   : ${ksFile.absolutePath} (alias=${alias})\n" +
+                "  Expected SHA-1  : ${formatColonHex(expectedSha1)}\n" +
+                "  Actual APK SHA-1: ${formatColonHex(actualSha1)}\n" +
+                "  Expected SHA-256: ${formatColonHex(expectedSha256)}\n" +
+                "  Actual SHA-256  : ${formatColonHex(actualSha256)}"
+            )
+        }
+
+        logger.lifecycle(
+            "APK signature verified for '${variant}': ${apkFile.name} matches keystore '${ksFile.name}' (alias=${alias}) | SHA-1=${formatColonHex(actualSha1)} | SHA-256=${formatColonHex(actualSha256)}"
+        )
+    }
+
+    private static String shaHex(byte[] bytes, String alg) {
+        byte[] digest = MessageDigest.getInstance(alg).digest(bytes)
+        return digest.collect { String.format(Locale.US, "%02x", it & 0xff) }.join("")
+    }
+
+    private static String extractDigest(String text, String prefix) {
+        for (String line : text.readLines()) {
+            int idx = line.indexOf(prefix)
+            if (idx >= 0) {
+                return line.substring(idx + prefix.length()).replaceAll("[^0-9a-fA-F]", "").toLowerCase(Locale.US)
+            }
+        }
+        return null
+    }
+
+    private static String formatColonHex(String hex) {
+        return hex.toUpperCase(Locale.US).replaceAll("(.{2})(?=.)", "\$1:")
+    }
+
+    private static int compareVersions(String v1, String v2) {
+        String[] p1 = v1.split("[.\\-]")
+        String[] p2 = v2.split("[.\\-]")
+        int len = Math.max(p1.length, p2.length)
+        for (int i = 0; i < len; i++) {
+            int n1 = (i < p1.length && p1[i].isInteger()) ? p1[i].toInteger() : 0
+            int n2 = (i < p2.length && p2[i].isInteger()) ? p2[i].toInteger() : 0
+            if (n1 != n2) return n1 <=> n2
+        }
+        return v1 <=> v2
+    }
+}
+
+project.afterEvaluate {
+    def releaseCfg = project.android.buildTypes.getByName("release").signingConfig
+    if (releaseCfg != null && releaseCfg.storeFile != null) {
+        project.tasks.register("verifyReleaseApkSignature", VerifyApkSignatureTask) {
+            group = "verification"
+            description = "Validates that app-release.apk signing signature matches the configured release keystore."
+            dependsOn("assembleRelease")
+            buildTypeLabel.set("release")
+            keystoreFile.set(releaseCfg.storeFile)
+            storePassword.set(releaseCfg.storePassword ?: "")
+            keyAlias.set(releaseCfg.keyAlias ?: "")
+            apkDirectory.set(project.layout.buildDirectory.dir("outputs/apk/release"))
+            sdkDirectory.set(project.androidComponents.sdkComponents.sdkDirectory)
+        }
+    }
+
+    def debugCfg = project.android.buildTypes.getByName("debug").signingConfig
+    if (debugCfg != null && debugCfg.storeFile != null) {
+        project.tasks.register("verifyDebugApkSignature", VerifyApkSignatureTask) {
+            group = "verification"
+            description = "Validates that app-debug.apk signing signature matches the configured debug keystore."
+            dependsOn("assembleDebug")
+            buildTypeLabel.set("debug")
+            keystoreFile.set(debugCfg.storeFile)
+            storePassword.set(debugCfg.storePassword ?: "")
+            keyAlias.set(debugCfg.keyAlias ?: "")
+            apkDirectory.set(project.layout.buildDirectory.dir("outputs/apk/debug"))
+            sdkDirectory.set(project.androidComponents.sdkComponents.sdkDirectory)
+        }
+    }
+
+    project.tasks.register("verifyApkSignature") {
+        group = "verification"
+        description = "Validates built release APK signing signature matches the keystore configured in build.gradle.kts."
+        dependsOn("verifyReleaseApkSignature")
+    }
+}

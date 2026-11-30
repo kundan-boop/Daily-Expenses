@@ -1,6 +1,8 @@
 package com.example.ui.screens.security
 
 import android.animation.ValueAnimator
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -147,7 +149,20 @@ fun StartupTrustContent(
     onTapToContinue: () -> Unit
 ) {
     val c = LedgerTheme.colors
-    val animationsEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val animationsEnabled = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ValueAnimator.areAnimatorsEnabled()
+        } else {
+            runCatching {
+                Settings.Global.getFloat(
+                    context.contentResolver,
+                    Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) > 0f
+            }.getOrDefault(true)
+        }
+    }
     val scaleFactor: Float
     val haloAlpha: Float
 

@@ -64,6 +64,11 @@ android {
     compose = true
     buildConfig = true
   }
+  lintOptions {
+    isAbortOnError = true
+    isCheckReleaseBuilds = true
+    fatal("NewApi", "MissingPermission", "StopShip")
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
@@ -117,6 +122,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services.auth)
   implementation(libs.googleid)
   implementation(libs.play.services.auth)
+  implementation(libs.timber)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

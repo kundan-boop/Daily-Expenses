@@ -159,7 +159,7 @@ jobs:
           set -euo pipefail
           [ -f .env.example ] || touch .env.example
           if [ -f app/signing.gradle ] && grep -q "signing.gradle" app/build.gradle.kts; then
-            GRADLE_TASK="assembleRelease"
+            GRADLE_TASK="verifyReleaseApkSignature"
           else
             GRADLE_TASK="assembleDebug"
           fi

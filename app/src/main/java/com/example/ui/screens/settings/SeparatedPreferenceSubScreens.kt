@@ -1357,6 +1357,7 @@ fun AboutPermissionsSettingsSubScreen(
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
     }
     val driveConnected = remember { BackupManager.getDriveFolderName(context) != null }
+    var showInstallDiagnostics by remember { mutableStateOf(false) }
 
     SettingsSubScreenScaffold(
         title = s.aboutPermissionsTitle,
@@ -1407,6 +1408,24 @@ fun AboutPermissionsSettingsSubScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                OutlinedButton(
+                    onClick = { showInstallDiagnostics = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, c.greenPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("about_install_diagnostics_button")
+                ) {
+                    Icon(Icons.Default.BugReport, contentDescription = null, tint = c.greenPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = androidx.compose.ui.res.stringResource(com.example.R.string.install_diag_open_button),
+                        fontWeight = FontWeight.Bold,
+                        color = c.greenPrimary
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Button(
@@ -1427,6 +1446,10 @@ fun AboutPermissionsSettingsSubScreen(
                 }
             }
         }
+    }
+
+    if (showInstallDiagnostics) {
+        InstallDiagnosticsDialog(onDismiss = { showInstallDiagnostics = false })
     }
 }
 

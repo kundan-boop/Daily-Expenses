@@ -225,4 +225,16 @@
     <string name="feat_share_title">Share &amp; Feature Overview</string>
     <string name="feat_share_desc">Invite colleagues or customers to use Daily Expense &amp; Ledger or review app details &amp; permissions.</string>
     <string name="feat_share_where">Settings &gt; Share Application</string>
+
+    <!-- Install Diagnostics & Timber Logs -->
+    <string name="install_diag_open_button">Install Diagnostics &amp; Timber Logs</string>
+    <string name="install_diag_title">APK Install &amp; Timber Logs</string>
+    <string name="install_diag_subtitle">Check signing certificates, versionCode, and manifest permission conflicts</string>
+    <string name="install_diag_check_apk">Check Downloaded APK (.apk)</string>
+    <string name="install_diag_refresh">Refresh Audit</string>
+    <string name="install_diag_copy_logs">Copy Full Logs</string>
+    <string name="install_diag_clear_logs">Clear</string>
+    <string name="install_diag_logs_copied">Timber diagnostics &amp; logs copied</string>
+    <string name="install_diag_timber_logs_header">Timber Diagnostic Logs (%1$d entries)</string>
+    <string name="install_diag_checking_apk">Analyzing APK signature &amp; manifest…</string>
 </resources>
