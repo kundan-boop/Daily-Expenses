@@ -64,10 +64,10 @@ android {
     compose = true
     buildConfig = true
   }
-  lintOptions {
-    isAbortOnError = true
-    isCheckReleaseBuilds = true
-    fatal("NewApi", "MissingPermission", "StopShip")
+  lint {
+    abortOnError = true
+    checkReleaseBuilds = true
+    fatal += setOf("NewApi", "MissingPermission", "StopShip")
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }

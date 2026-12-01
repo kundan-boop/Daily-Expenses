@@ -36,6 +36,8 @@ project.android {
     if (debugCfg != null) {
         debugCfg.enableV1Signing = true
         debugCfg.enableV2Signing = true
+        debugCfg.enableV3Signing = true
+        debugCfg.enableV4Signing = false
     }
 
     def ciKeystorePath = System.getenv("CI_KEYSTORE_PATH")?.trim()
@@ -56,6 +58,8 @@ project.android {
         ciReleaseSigning.keyPassword = ciKeyPassword
         ciReleaseSigning.enableV1Signing = true
         ciReleaseSigning.enableV2Signing = true
+        ciReleaseSigning.enableV3Signing = true
+        ciReleaseSigning.enableV4Signing = false
 
         buildTypes.getByName("debug").signingConfig = ciReleaseSigning
         buildTypes.getByName("release").signingConfig = ciReleaseSigning
@@ -164,6 +168,8 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
         ProcessBuilder pb = new ProcessBuilder(
             apksigner.absolutePath,
             "verify",
+            "--min-sdk-version",
+            "24",
             "--verbose",
             "--print-certs",
             apkFile.absolutePath
@@ -174,6 +180,9 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
         int exitCode = proc.waitFor()
         if (exitCode != 0 || !output.contains("Verifies")) {
             throw new GradleException("apksigner verification failed (exit=${exitCode}) for ${apkFile.absolutePath}:\n${output}")
+        }
+        if (!output.contains("Verified using v2 scheme (APK Signature Scheme v2): true")) {
+            throw new GradleException("APK missing required v2 signature scheme for ${apkFile.absolutePath}:\n${output}")
         }
 
         String actualSha1 = extractDigest(output, "certificate SHA-1 digest:")
@@ -194,8 +203,31 @@ abstract class VerifyApkSignatureTask extends DefaultTask {
             )
         }
 
+        File zipalignExe = new File(latestToolsDir, "zipalign${exeSuffix}")
+        if (!zipalignExe.exists()) {
+            zipalignExe = new File(latestToolsDir, "zipalign")
+        }
+        if (zipalignExe.exists()) {
+            ProcessBuilder zpb = new ProcessBuilder(
+                zipalignExe.absolutePath,
+                "-c",
+                "-P",
+                "16",
+                "4",
+                apkFile.absolutePath
+            )
+            zpb.redirectErrorStream(true)
+            Process zproc = zpb.start()
+            String zout = zproc.inputStream.getText("UTF-8")
+            int zexit = zproc.waitFor()
+            if (zexit != 0) {
+                throw new GradleException("zipalign 16KB/4B verification failed (exit=${zexit}) for ${apkFile.absolutePath}:\n${zout}")
+            }
+        }
+
+        boolean v3Verified = output.contains("Verified using v3 scheme (APK Signature Scheme v3): true")
         logger.lifecycle(
-            "APK signature verified for '${variant}': ${apkFile.name} matches keystore '${ksFile.name}' (alias=${alias}) | SHA-1=${formatColonHex(actualSha1)} | SHA-256=${formatColonHex(actualSha256)}"
+            "APK signature verified for '${variant}': ${apkFile.name} matches keystore '${ksFile.name}' (alias=${alias}, v2=true, v3=${v3Verified}) | SHA-1=${formatColonHex(actualSha1)} | SHA-256=${formatColonHex(actualSha256)}"
         )
     }
 

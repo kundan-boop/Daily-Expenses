@@ -45,12 +45,21 @@
     public <init>(...);
     public <methods>;
 }
--keep class com.example.ui.*ViewModel { *; }
--keep class com.example.ui.*ViewModel$* { *; }
+-keep class com.example.ui.**ViewModel { *; }
+-keep class com.example.ui.**ViewModel$* { *; }
+-keep class com.example.ui.AuthUiState { *; }
+-keep class com.example.ui.UserProfile { *; }
+-keep class com.example.ui.screens.BackupDisplayData { *; }
+
+# Keep App Startup Initializers & ProfileInstaller
+-keep class * implements androidx.startup.Initializer {
+    public <init>();
+    public *;
+}
 
 # Keep domain models & shared formatters/utilities
 -keep class com.example.domain.** { *; }
--keep class com.example.utils.BackupManager$* { *; }
+-keep class com.example.utils.** { *; }
 
 # Keep Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
