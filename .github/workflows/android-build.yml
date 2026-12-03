@@ -183,6 +183,8 @@ jobs:
 
       - name: Verify, Ensure Permanent Signature & Print Summary
         shell: bash
+        env:
+          EXPECTED_SIGNING_SHA256: ${{ vars.EXPECTED_SIGNING_SHA256 }}
         run: |
           set -euo pipefail
           if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
@@ -257,6 +259,29 @@ jobs:
           "${APKSIGNER}" verify --min-sdk-version 24 --verbose --print-certs "${OUT_APK}" | tee /tmp/apksigner_verify.txt
           SHA256_LINE=$(grep -i "certificate SHA-256" /tmp/apksigner_verify.txt || grep -i "SHA-256" /tmp/apksigner_verify.txt || true)
           SHA1_LINE=$(grep -i "certificate SHA-1" /tmp/apksigner_verify.txt || grep -i "SHA-1" /tmp/apksigner_verify.txt || true)
+
+          # Update guard 1: the APK must carry the same signing certificate as the app already on users' phones.
+          # Android rejects an update signed with any other key ("App not installed"), so never publish one.
+          # Default = standard key (SHA-1 80:FE:43:A8...), same as ApkInstallDiagnosticsHandler.STANDARD_SIGNING_SHA256.
+          # If your phones carry a different key, set repo variable EXPECTED_SIGNING_SHA256 to that key's SHA-256.
+          EXPECTED_SHA256=$(printf '%s' "${EXPECTED_SIGNING_SHA256:-53:AA:7A:7E:E8:AC:B6:34:37:90:1F:56:5B:FF:95:9D:82:65:5A:68:42:A9:12:4A:64:16:E8:1D:8A:DD:1E:08}" | tr -d ': ' | tr 'A-F' 'a-f')
+          ACTUAL_SHA256=$(printf '%s' "${SHA256_LINE}" | head -n 1 | sed 's/.*digest://' | tr -d ': \r' | tr 'A-F' 'a-f')
+          if [ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]; then
+            echo "::error::APK signing certificate SHA-256 (${ACTUAL_SHA256}) does not match the certificate of the installed app (${EXPECTED_SHA256}). This APK could not update existing installs, so the build is stopped. Check the KEYSTORE_* secrets, or set repository variable EXPECTED_SIGNING_SHA256 if the key was changed on purpose."
+            exit 1
+          fi
+          echo "Signing certificate matches the pinned update certificate."
+
+          # Update guard 2: versionCode must be the monotonic CI value, so every new APK is newer than the last.
+          if [ -n "${PKG_LINE}" ]; then
+            APK_VERSION_CODE=$(printf '%s' "${PKG_LINE}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            if [ "${APK_VERSION_CODE}" != "${VERSION_CODE}" ]; then
+              echo "::error::APK versionCode=${APK_VERSION_CODE} but CI computed VERSION_CODE=${VERSION_CODE}. The versionCode wiring (app/signing.gradle) is broken; Android would reject this APK as a downgrade."
+              exit 1
+            fi
+            echo "versionCode ${APK_VERSION_CODE} verified."
+          fi
+
           KEYTOOL_FP=""
           if [ -n "${CI_KEYSTORE_PATH:-}" ] && [ -f "${CI_KEYSTORE_PATH}" ]; then
             KEYTOOL_FP=$(keytool -list -v -keystore "${CI_KEYSTORE_PATH}" -alias "${KEY_ALIAS}" -storepass "${KEYSTORE_PASSWORD}" 2>/dev/null | grep -E "SHA1:|SHA256:" || true)
@@ -290,5 +315,16 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: DailyExpense-v${{ env.VERSION_NAME }}-${{ github.run_number }}
-          path: ${{ runner.temp }}/apk-out/DailyExpense-*.apk
+          path: |
+            ${{ runner.temp }}/apk-out/DailyExpense-*.apk
+            !${{ runner.temp }}/apk-out/DailyExpense-*-unminified.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Unminified Backup APK Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: DailyExpense-v${{ env.VERSION_NAME }}-${{ github.run_number }}-unminified-backup
+          path: ${{ runner.temp }}/apk-out/DailyExpense-*-unminified.apk
+          if-no-files-found: ignore
           retention-days: 14
