@@ -7,9 +7,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.work.DatabaseMaintenanceWorker
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 object DatabaseManager {
@@ -54,17 +51,6 @@ object DatabaseManager {
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to schedule idle maintenance: ${e.message}", e)
-        }
-    }
-
-    fun schedulePeriodicOptimization(context: Context) {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val db = AppDatabase.getDatabase(context)
-                optimizeDatabase(db)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to schedule database optimization: ${e.message}", e)
-            }
         }
     }
 }

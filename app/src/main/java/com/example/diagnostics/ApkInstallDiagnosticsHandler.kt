@@ -1,6 +1,7 @@
 package com.example.diagnostics
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -730,11 +731,14 @@ object ApkInstallDiagnosticsHandler {
         logger: Timber.Tree
     ): List<InstallDiagnosticFinding> {
         val permissionsToInspect = (candidatePermissions ?: declaredPermissions).distinct()
-        val runtimeSummary = listOf(
-            Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.SEND_SMS
-        ).joinToString(", ") { perm ->
+        val runtimePermissionsToCheck = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.SEND_SMS)
+        }
+        val runtimeSummary = runtimePermissionsToCheck.joinToString(", ") { perm ->
             val shortName = perm.substringAfterLast('.')
             val granted = ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
             "$shortName=${if (granted) "GRANTED" else "DENIED"}"
@@ -1082,6 +1086,7 @@ object ApkInstallDiagnosticsHandler {
         }
     }
 
+    @SuppressLint("QueryPermissionsNeeded")
     private fun getInstalledPackagesCompat(pm: PackageManager, flags: Int): List<PackageInfo> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))

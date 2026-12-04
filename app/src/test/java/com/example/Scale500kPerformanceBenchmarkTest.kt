@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
@@ -66,7 +67,7 @@ class Scale500kPerformanceBenchmarkTest {
                     val updatedAt = now - rng.nextLong(spanMillis)
                     custStmt.clearBindings()
                     custStmt.bindString(1, "Customer #${i} Traders")
-                    custStmt.bindString(2, String.format("98%08d", i))
+                    custStmt.bindString(2, String.format(Locale.US, "98%08d", i))
                     custStmt.bindString(3, "Market Road ${i % 100}")
                     custStmt.bindString(4, "cust$i@example.com")
                     custStmt.bindString(5, "")

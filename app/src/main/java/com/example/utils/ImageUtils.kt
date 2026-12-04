@@ -1,5 +1,6 @@
 package com.example.utils
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -104,6 +105,7 @@ object ImageUtils {
         }
     }
 
+    @SuppressLint("SdCardPath")
     fun readImageBytes(context: Context, source: String): ByteArray? {
         val clean = source.trim()
         if (clean.isBlank()) return null

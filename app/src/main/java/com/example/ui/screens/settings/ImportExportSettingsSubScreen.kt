@@ -35,6 +35,7 @@ import com.example.ui.theme.*
 import com.example.utils.BackupManager
 import com.example.utils.LocalAppStrings
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -446,7 +447,7 @@ fun ImportExportSettingsSubScreen(
                     PdfSummaryStatRow("PDFs Imported", summary.pdfImported.toString())
                     PdfSummaryStatRow("Customers Created", summary.customersCreated.toString())
                     PdfSummaryStatRow("Customers Updated", summary.customersUpdated.toString())
-                    PdfSummaryStatRow("Transactions Imported", String.format("%,d", summary.transactionsImported))
+                    PdfSummaryStatRow("Transactions Imported", String.format(Locale.US, "%,d", summary.transactionsImported))
                     PdfSummaryStatRow("Duplicate Transactions Skipped", summary.duplicateTransactionsSkipped.toString())
                     PdfSummaryStatRow("Failed PDFs", summary.failedPdfs.toString(), isHighlight = summary.failedPdfs > 0)
                     PdfSummaryStatRow("Import Time", "${summary.importTimeSeconds} Seconds")
@@ -610,10 +611,6 @@ fun ImportExportSettingsSubScreen(
             },
             onDismiss = { preBackupSummary = null }
         )
-    }
-
-    if (protectionConfigured && preBackupSummary != null) {
-        // Optional secondary link in card section handles unencrypted export via S6 gate below
     }
 
     if (showUnencryptedExportAuthGate) {

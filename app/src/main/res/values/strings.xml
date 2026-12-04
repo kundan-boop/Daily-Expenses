@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en" tools:ignore="MissingTranslation">
     <string name="app_name">Daily Expense &amp; Ledger</string>
 
     <!-- H1: Startup Trust Screen -->
@@ -235,6 +235,6 @@
     <string name="install_diag_copy_logs">Copy Full Logs</string>
     <string name="install_diag_clear_logs">Clear</string>
     <string name="install_diag_logs_copied">Timber diagnostics &amp; logs copied</string>
-    <string name="install_diag_timber_logs_header">Timber Diagnostic Logs (%1$d entries)</string>
+    <string name="install_diag_timber_logs_header" tools:ignore="PluralsCandidate">Timber Diagnostic Logs (%1$d entries)</string>
     <string name="install_diag_checking_apk">Analyzing APK signature &amp; manifest…</string>
 </resources>

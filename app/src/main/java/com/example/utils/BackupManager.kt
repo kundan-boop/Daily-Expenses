@@ -2337,15 +2337,12 @@ object BackupManager {
                 r.isLenient = false
                 r.beginObject()
                 while (r.hasNext()) {
-                    when (val k = r.nextName()) {
+                    when (r.nextName()) {
                         "version", "customers", "transactions", "monthlyExpenses", "userProfile", "appSettings" -> {
                             hasLedgerKey = true
                             r.skipValue()
                         }
-                        else -> {
-                            val _unused = k
-                            r.skipValue()
-                        }
+                        else -> r.skipValue()
                     }
                 }
                 r.endObject()

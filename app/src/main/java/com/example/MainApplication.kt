@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
+import androidx.annotation.VisibleForTesting
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -16,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainApplication : Application(), ImageLoaderFactory {
 
@@ -37,11 +40,32 @@ class MainApplication : Application(), ImageLoaderFactory {
             com.example.diagnostics.ApkInstallDiagnosticsHandler.auditInstalledApp(this@MainApplication)
             val state = DatabaseSafetyManager.prepareAndVerifySync(this@MainApplication)
             if (state is DbStartupState.Ready) {
-                DatabaseManager.optimizeDatabase(AppDatabase.getDatabase(this@MainApplication))
+                initializeDatabaseReadyServices(this@MainApplication)
             }
-            BackupManager.init(this@MainApplication)
-            DueReminderHelper.ensureScheduledIfEnabled(this@MainApplication)
-            DatabaseManager.scheduleIdleMaintenance(this@MainApplication)
+        }
+    }
+
+    companion object {
+        private val dbServicesInitialized = AtomicBoolean(false)
+
+        fun initializeDatabaseReadyServices(context: Context) {
+            val appContext = context.applicationContext
+            if (dbServicesInitialized.compareAndSet(false, true)) {
+                try {
+                    DatabaseManager.optimizeDatabase(AppDatabase.getDatabase(appContext))
+                    BackupManager.init(appContext)
+                    DueReminderHelper.ensureScheduledIfEnabled(appContext)
+                    DatabaseManager.scheduleIdleMaintenance(appContext)
+                } catch (t: Throwable) {
+                    dbServicesInitialized.set(false)
+                    android.util.Log.e("MainApplication", "Failed initializing database-ready services", t)
+                }
+            }
+        }
+
+        @VisibleForTesting
+        internal fun resetServicesInitForTesting() {
+            dbServicesInitialized.set(false)
         }
     }
 

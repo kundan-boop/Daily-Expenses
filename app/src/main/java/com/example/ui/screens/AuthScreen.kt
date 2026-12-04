@@ -71,15 +71,7 @@ fun AuthScreen(
                     }
                 )
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        // Auto-fill real time OTP when sent
-        LaunchedEffect(authUiState.simulatedOtp) {
-            if (!authUiState.simulatedOtp.isNullOrBlank()) {
-                otpCode = authUiState.simulatedOtp!!
-            }
-        }
 
         // Real-Time SMS Alert Banner for testing / OTP verification preview
         AnimatedVisibility(

@@ -524,7 +524,7 @@ fun CustomerDetailScreen(
                                         letterSpacing = 0.5.sp
                                     )
                                     Text(
-                                        text = String.format("₹ %,.2f", Math.abs(netBalance)),
+                                        text = String.format(Locale.US, "₹ %,.2f", Math.abs(netBalance)),
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = when {
@@ -599,13 +599,13 @@ fun CustomerDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${s.totalGaveLabel}: ₹${String.format("%,.0f", totalPaid)}",
+                                    text = "${s.totalGaveLabel}: ₹${String.format(Locale.US, "%,.0f", totalPaid)}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = c.redDebit
                                 )
                                 Text(
-                                    text = "${s.totalGotLabel}: ₹${String.format("%,.0f", totalReceived)}",
+                                    text = "${s.totalGotLabel}: ₹${String.format(Locale.US, "%,.0f", totalReceived)}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = c.greenPrimary
@@ -965,7 +965,7 @@ fun TransactionItemCard(
         sdf?.format(Date(transaction.dateTimestamp)) ?: LedgerDateFormatter.formatDateTimeWithYear(transaction.dateTimestamp)
     }
     val formattedTxAmount = remember(transaction.amount) {
-        String.format("₹%,.2f", transaction.amount)
+        String.format(Locale.US, "₹%,.2f", transaction.amount)
     }
 
     Card(
@@ -1986,7 +1986,7 @@ fun CustomerPdfExportSheet(
                             Column {
                                 Text("Total Received", fontSize = 10.sp, color = c.textMuted)
                                 Text(
-                                    String.format("₹ %,.2f", filteredReceived),
+                                    String.format(Locale.US, "₹ %,.2f", filteredReceived),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = c.greenPrimary
@@ -1996,7 +1996,7 @@ fun CustomerPdfExportSheet(
                             Column {
                                 Text("Total Paid", fontSize = 10.sp, color = c.textMuted)
                                 Text(
-                                    String.format("₹ %,.2f", filteredPaid),
+                                    String.format(Locale.US, "₹ %,.2f", filteredPaid),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = c.redDebit
@@ -2010,7 +2010,7 @@ fun CustomerPdfExportSheet(
                                     color = c.textMuted
                                 )
                                 Text(
-                                    String.format("₹ %,.2f", Math.abs(filteredBalance)),
+                                    String.format(Locale.US, "₹ %,.2f", Math.abs(filteredBalance)),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDeductionCustomer) c.redDebit else if (filteredBalance >= 0) c.greenPrimary else c.redDebit

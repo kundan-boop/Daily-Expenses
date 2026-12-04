@@ -218,15 +218,22 @@ fun DatabaseRecoveryScreen(
                         enabled = !isWorking,
                         onClick = {
                             isWorking = true
+                            actionFeedback = null
                             scope.launch {
                                 val retryState = withContext(Dispatchers.IO) {
                                     DatabaseSafetyManager.prepareAndVerifySync(context)
                                 }
                                 isWorking = false
-                                if (retryState is DbStartupState.Ready) {
-                                    onRestoreCompleted()
-                                } else {
-                                    onRetry()
+                                when (retryState) {
+                                    is DbStartupState.Ready -> onRestoreCompleted()
+                                    is DbStartupState.MigrationFailed -> {
+                                        actionFeedback = "Database still could not open: ${retryState.errorMessage}"
+                                        onRetry()
+                                    }
+                                    DbStartupState.Checking -> {
+                                        actionFeedback = "Database verification did not complete."
+                                        onRetry()
+                                    }
                                 }
                             }
                         },

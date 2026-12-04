@@ -777,4 +777,220 @@ class UpgradeSafetyAndFeaturesTest {
         }
         AppDatabase.resetInstanceForRecovery()
     }
+
+    @Test
+    fun roomMigration_allHistoricalVersionsV1ThroughV8_preserveDataAndPassIntegrityCheck() = runBlocking {
+        for (startVersion in listOf(1, 2, 3, 4, 6, 7, 8)) {
+            verifyMigrationFromVersionToCurrent(startVersion)
+        }
+    }
+
+    private suspend fun verifyMigrationFromVersionToCurrent(startVersion: Int) {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        val dbName = "upgrade_matrix_v${startVersion}_to_v${AppDatabase.DATABASE_VERSION}.db"
+        app.deleteDatabase(dbName)
+        val dbFile = app.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            if (startVersion < 3) {
+                sqlite.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `customers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `mobileNumber` TEXT NOT NULL,
+                        `address` TEXT NOT NULL,
+                        `email` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `profilePhotoUri` TEXT,
+                        `createdTimestamp` INTEGER NOT NULL,
+                        `lastUpdatedTimestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            } else {
+                val reminderCol = if (startVersion >= 8) ", `reminderEnabled` INTEGER NOT NULL DEFAULT 1" else ""
+                sqlite.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `customers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `mobileNumber` TEXT NOT NULL,
+                        `address` TEXT NOT NULL,
+                        `email` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `profilePhotoUri` TEXT,
+                        `collectToday` INTEGER NOT NULL,
+                        `collectDueDate` INTEGER,
+                        `createdTimestamp` INTEGER NOT NULL,
+                        `lastUpdatedTimestamp` INTEGER NOT NULL$reminderCol
+                    )
+                    """.trimIndent()
+                )
+            }
+
+            val txSyncedCol = if (startVersion >= 8) ", `synced` INTEGER NOT NULL DEFAULT 1" else ""
+            sqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `transactions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `customerId` INTEGER NOT NULL,
+                    `transactionType` TEXT NOT NULL,
+                    `amount` REAL NOT NULL,
+                    `dateTimestamp` INTEGER NOT NULL,
+                    `comment` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `attachmentPath` TEXT,
+                    `paymentMode` TEXT NOT NULL,
+                    `status` TEXT NOT NULL$txSyncedCol,
+                    FOREIGN KEY(`customerId`) REFERENCES `customers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+
+            if (startVersion >= 2) {
+                val expSyncedCol = if (startVersion >= 8) ", `synced` INTEGER NOT NULL DEFAULT 1" else ""
+                sqlite.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `monthly_expenses` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `monthYear` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `dateTimestamp` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `attachmentPath` TEXT$expSyncedCol
+                    )
+                    """.trimIndent()
+                )
+                sqlite.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `categories` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `isCustom` INTEGER NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `colorHex` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+
+            if (startVersion >= 4) {
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_customerId` ON `transactions` (`customerId`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_dateTimestamp` ON `transactions` (`dateTimestamp`)")
+            }
+            if (startVersion >= 6) {
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_name` ON `customers` (`name`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_mobileNumber` ON `customers` (`mobileNumber`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_lastUpdatedTimestamp` ON `customers` (`lastUpdatedTimestamp`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_collectToday` ON `customers` (`collectToday`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_collectDueDate` ON `customers` (`collectDueDate`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_transactionType` ON `transactions` (`transactionType`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_paymentMode` ON `transactions` (`paymentMode`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_monthYear` ON `monthly_expenses` (`monthYear`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_dateTimestamp` ON `monthly_expenses` (`dateTimestamp`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_category` ON `monthly_expenses` (`category`)")
+            }
+            if (startVersion >= 7) {
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_customerId_dateTimestamp` ON `transactions` (`customerId`, `dateTimestamp`)")
+            }
+            if (startVersion >= 8) {
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_synced` ON `transactions` (`synced`)")
+                sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_monthly_expenses_synced` ON `monthly_expenses` (`synced`)")
+            }
+
+            // Seed user rows appropriate to startVersion
+            if (startVersion < 3) {
+                sqlite.execSQL(
+                    """
+                    INSERT INTO `customers` (`id`, `name`, `mobileNumber`, `address`, `email`, `notes`, `profilePhotoUri`, `createdTimestamp`, `lastUpdatedTimestamp`)
+                    VALUES (10, 'Legacy Traders v$startVersion', '9999900001', 'Bazaar Rd', 'legacy@test.in', 'Old note', NULL, 1700000000000, 1750000000000)
+                    """.trimIndent()
+                )
+            } else {
+                sqlite.execSQL(
+                    """
+                    INSERT INTO `customers` (`id`, `name`, `mobileNumber`, `address`, `email`, `notes`, `profilePhotoUri`, `collectToday`, `collectDueDate`, `createdTimestamp`, `lastUpdatedTimestamp`)
+                    VALUES (10, 'Legacy Traders v$startVersion', '9999900001', 'Bazaar Rd', 'legacy@test.in', 'Old note', NULL, 1, 1770000000000, 1700000000000, 1750000000000)
+                    """.trimIndent()
+                )
+            }
+
+            sqlite.execSQL(
+                """
+                INSERT INTO `transactions` (`id`, `customerId`, `transactionType`, `amount`, `dateTimestamp`, `comment`, `category`, `attachmentPath`, `paymentMode`, `status`)
+                VALUES (200, 10, 'I_PAID', 1850.5, 1750000000000, 'Historical entry v$startVersion', 'Stock', NULL, 'CASH', 'COMPLETED')
+                """.trimIndent()
+            )
+
+            if (startVersion >= 2) {
+                sqlite.execSQL(
+                    """
+                    INSERT INTO `monthly_expenses` (`id`, `monthYear`, `title`, `category`, `amount`, `dateTimestamp`, `notes`, `attachmentPath`)
+                    VALUES (300, '2026-08', 'Electricity', 'Bills', 950.0, 1750000000000, 'Monthly bill', NULL)
+                    """.trimIndent()
+                )
+                sqlite.execSQL(
+                    """
+                    INSERT INTO `categories` (`id`, `name`, `isCustom`, `iconName`, `colorHex`)
+                    VALUES (400, 'Transport', 1, 'LocalShipping', '#1976D2')
+                    """.trimIndent()
+                )
+            }
+
+            sqlite.version = startVersion
+        } finally {
+            sqlite.close()
+        }
+
+        val roomDb = Room.databaseBuilder(app, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val openDb = roomDb.openHelper.writableDatabase
+            assertEquals(AppDatabase.DATABASE_VERSION, openDb.version)
+
+            openDb.query("PRAGMA integrity_check").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("ok", cursor.getString(0))
+            }
+
+            val customers = roomDb.customerDao().getAllCustomersDirect()
+            assertEquals("v$startVersion customer count", 1, customers.size)
+            assertEquals("Legacy Traders v$startVersion", customers.first().name)
+            assertTrue(customers.first().reminderEnabled)
+
+            val txs = roomDb.transactionDao().getAllTransactionsDirect()
+            assertEquals("v$startVersion tx count", 1, txs.size)
+            assertEquals(1850.5, txs.first().amount, 0.0001)
+            assertTrue(txs.first().synced)
+
+            if (startVersion >= 2) {
+                val expenses = roomDb.monthlyExpenseDao().getAllExpensesDirect()
+                assertEquals("v$startVersion expense count", 1, expenses.size)
+                assertEquals(950.0, expenses.first().amount, 0.0001)
+                val cats = roomDb.categoryDao().getAllCategories().first()
+                assertEquals("v$startVersion category count", 1, cats.size)
+                assertEquals("Transport", cats.first().name)
+            }
+        } finally {
+            roomDb.close()
+            app.deleteDatabase(dbName)
+        }
+    }
 }

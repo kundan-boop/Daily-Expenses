@@ -139,7 +139,7 @@ object DueReminderHelper {
                 policy,
                 request
             )
-            Log.d(TAG, "Scheduled daily due reminder at %02d:%02d (delay=${initialDelay}ms)".format(hour, minute))
+            Log.d(TAG, String.format(Locale.US, "Scheduled daily due reminder at %02d:%02d (delay=%dms)", hour, minute, initialDelay))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to schedule due reminder work: ${e.message}", e)
         }

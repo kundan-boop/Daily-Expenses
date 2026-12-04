@@ -235,7 +235,6 @@ fun CustomerGalleryScreen(
     onBackClick: () -> Unit,
     onDeleteImage: (TransactionEntity, String) -> Unit
 ) {
-    val context = LocalContext.current
     val c = LedgerTheme.colors
     val s = LocalAppStrings.current
     val galleryItems = remember(transactions) {

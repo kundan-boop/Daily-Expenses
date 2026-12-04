@@ -43,6 +43,7 @@ import com.example.ui.DailyExpenseViewModel
 import com.example.ui.theme.*
 import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -240,7 +241,7 @@ fun MonthlyExpenseScreen(
                             Column {
                                 Text(s.totalSpent.uppercase(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.5.sp)
                                 Text(
-                                    text = String.format("₹ %,.2f", totalMonthExpense),
+                                    text = String.format(Locale.US, "₹ %,.2f", totalMonthExpense),
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = c.redDebit
@@ -397,7 +398,7 @@ fun MonthlyExpenseScreen(
 
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = String.format("₹ %,.0f", expense.amount),
+                                        text = String.format(Locale.US, "₹ %,.0f", expense.amount),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = c.redDebit
@@ -698,7 +699,7 @@ fun MonthlyExpenseScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = c.greenPrimary)
                 ) {
-                    Text(if (currentEdit == null) s.save else s.save, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(s.save, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             },
             dismissButton = {
@@ -735,7 +736,7 @@ fun MonthlyExpenseScreen(
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete this expense?\n\n'${target.title}' (₹ ${String.format("%,.0f", target.amount)})",
+                    text = "Are you sure you want to delete this expense?\n\n'${target.title}' (₹ ${String.format(Locale.US, "%,.0f", target.amount)})",
                     fontSize = 14.sp,
                     color = c.textSecondary
                 )
@@ -880,7 +881,7 @@ fun MonthlyExpenseScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val formattedMonth = String.format("%02d", pickerMonthIndex + 1)
+                        val formattedMonth = String.format(Locale.US, "%02d", pickerMonthIndex + 1)
                         selectedMonth = "$pickerYear-$formattedMonth"
                         showMonthYearPickerDialog = false
                     },

@@ -83,18 +83,19 @@ class SmsVerificationService {
                 .post(formBody)
                 .build()
 
-            val response = client.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
+            client.newCall(request).execute().use { response ->
+                val responseBody = response.body?.string() ?: ""
 
-            if (response.isSuccessful) {
-                SmsResult.Success(
-                    otpCode = otpCode,
-                    provider = "Twilio SMS",
-                    message = "OTP sent via Twilio to $toPhone"
-                )
-            } else {
-                Log.e("SmsVerificationService", "Twilio API error: $responseBody")
-                SmsResult.Error("Twilio API error code ${response.code}", otpCode)
+                if (response.isSuccessful) {
+                    SmsResult.Success(
+                        otpCode = otpCode,
+                        provider = "Twilio SMS",
+                        message = "OTP sent via Twilio to $toPhone"
+                    )
+                } else {
+                    Log.e("SmsVerificationService", "Twilio API error: $responseBody")
+                    SmsResult.Error("Twilio API error code ${response.code}", otpCode)
+                }
             }
         } catch (e: Exception) {
             Log.e("SmsVerificationService", "Twilio exception: ${e.message}")
@@ -123,18 +124,19 @@ class SmsVerificationService {
                 .post(jsonBody)
                 .build()
 
-            val response = client.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
+            client.newCall(request).execute().use { response ->
+                val responseBody = response.body?.string() ?: ""
 
-            if (response.isSuccessful) {
-                SmsResult.Success(
-                    otpCode = otpCode,
-                    provider = "MSG91 SMS",
-                    message = "OTP sent via MSG91 to $toPhone"
-                )
-            } else {
-                Log.e("SmsVerificationService", "MSG91 API error: $responseBody")
-                SmsResult.Error("MSG91 API error code ${response.code}", otpCode)
+                if (response.isSuccessful) {
+                    SmsResult.Success(
+                        otpCode = otpCode,
+                        provider = "MSG91 SMS",
+                        message = "OTP sent via MSG91 to $toPhone"
+                    )
+                } else {
+                    Log.e("SmsVerificationService", "MSG91 API error: $responseBody")
+                    SmsResult.Error("MSG91 API error code ${response.code}", otpCode)
+                }
             }
         } catch (e: Exception) {
             Log.e("SmsVerificationService", "MSG91 exception: ${e.message}")

@@ -21,8 +21,11 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.data.DatabaseSafetyManager
 import com.example.data.DbStartupState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.ui.AuthViewModel
 import com.example.ui.screens.DatabaseRecoveryScreen
 import com.example.ui.screens.MainContainer
@@ -112,7 +115,11 @@ class MainActivity : FragmentActivity() {
                                 DatabaseRecoveryScreen(
                                     state = state,
                                     onRetry = {},
-                                    onRestoreCompleted = {}
+                                    onRestoreCompleted = {
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            MainApplication.initializeDatabaseReadyServices(applicationContext)
+                                        }
+                                    }
                                 )
                             }
 

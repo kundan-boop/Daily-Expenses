@@ -8,6 +8,7 @@ import com.example.data.AppDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
@@ -57,6 +58,7 @@ object LargeDatasetGenerator {
             createCurrentSchemaTables(sqlite)
             seedIntoSqliteDatabase(
                 sqlite = sqlite,
+                filesDirPath = context.filesDir.absolutePath,
                 customerCount = customerCount,
                 transactionCount = transactionCount,
                 yearsSpan = yearsSpan,
@@ -203,6 +205,7 @@ object LargeDatasetGenerator {
 
     private fun seedIntoSqliteDatabase(
         sqlite: SQLiteDatabase,
+        filesDirPath: String,
         customerCount: Int,
         transactionCount: Int,
         yearsSpan: Int,
@@ -227,12 +230,12 @@ object LargeDatasetGenerator {
                     val due = if (i % 10 == 0) now + TimeUnit.DAYS.toMillis((i % 14).toLong()) else null
                     insertCustomerStmt.clearBindings()
                     insertCustomerStmt.bindString(1, "Customer #${i} Traders")
-                    insertCustomerStmt.bindString(2, String.format("98%08d", i))
+                    insertCustomerStmt.bindString(2, String.format(Locale.US, "98%08d", i))
                     insertCustomerStmt.bindString(3, "Market Road Block ${i % 200}")
                     insertCustomerStmt.bindString(4, "cust$i@example.com")
                     insertCustomerStmt.bindString(5, if (i % 4 == 0) "Wholesale credit account" else "")
                     if (withSampleAttachmentPaths && i % 25 == 0) {
-                        insertCustomerStmt.bindString(6, "/data/user/0/com.aistudio.dailyexpense.ledger/files/profile_photos/sample_$i.jpg")
+                        insertCustomerStmt.bindString(6, "$filesDirPath/profile_photos/sample_$i.jpg")
                     } else {
                         insertCustomerStmt.bindNull(6)
                     }
@@ -276,7 +279,7 @@ object LargeDatasetGenerator {
                     insertTxStmt.bindString(5, "Invoice #${i} item batch")
                     insertTxStmt.bindString(6, categories[i % categories.size])
                     if (withSampleAttachmentPaths && i % 15 == 0) {
-                        insertTxStmt.bindString(7, "/data/user/0/com.aistudio.dailyexpense.ledger/files/attachments/bill_${i}.jpg")
+                        insertTxStmt.bindString(7, "$filesDirPath/attachments/bill_${i}.jpg")
                     } else {
                         insertTxStmt.bindNull(7)
                     }

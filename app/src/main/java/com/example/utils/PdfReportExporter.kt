@@ -387,17 +387,17 @@ object PdfReportExporter {
                 // Column 2 (Financial Totals - Never overlapped by Column 1)
                 var col2Y = currentY + 18f
                 canvas.drawText("Total Received:", 320f, col2Y, labelBoldPaint)
-                canvas.drawText(String.format("₹ %,.2f", totalReceived), 420f, col2Y, greenPaint)
+                canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalReceived), 420f, col2Y, greenPaint)
 
                 col2Y += 16f
                 canvas.drawText("Total Paid:", 320f, col2Y, labelBoldPaint)
-                canvas.drawText(String.format("₹ %,.2f", totalPaid), 420f, col2Y, redPaint)
+                canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalPaid), 420f, col2Y, redPaint)
 
                 col2Y += 16f
                 val balanceLabel = if (isDeductionCustomer) "Total Expense:" else "Current Balance:"
                 canvas.drawText(balanceLabel, 320f, col2Y, labelBoldPaint)
 
-                val balanceValStr = String.format("₹ %,.2f", Math.abs(netBalance))
+                val balanceValStr = String.format(Locale.US, "₹ %,.2f", Math.abs(netBalance))
                 val balancePaint = when {
                     isDeductionCustomer -> redPaint
                     netBalance > 0.01 -> greenPaint
@@ -559,7 +559,7 @@ object PdfReportExporter {
 
             // Amount & Payment Mode
             canvas.drawText("Amount:", startX, itemY, labelBoldPaint)
-            canvas.drawText(String.format("₹ %,.2f", tx.amount), startX + 75f, itemY, if (isReceived) greenPaint else redPaint)
+            canvas.drawText(String.format(Locale.US, "₹ %,.2f", tx.amount), startX + 75f, itemY, if (isReceived) greenPaint else redPaint)
 
             canvas.drawText("Payment Mode:", 350f, itemY, labelBoldPaint)
             canvas.drawText(tx.paymentMode, 440f, itemY, valuePaint)
@@ -637,17 +637,17 @@ object PdfReportExporter {
         canvas.drawText("${transactions.size}", 160f, sumY, valuePaint)
 
         canvas.drawText("Total Received:", 320f, sumY, labelBoldPaint)
-        canvas.drawText(String.format("₹ %,.2f", totalReceived), 420f, sumY, greenPaint)
+        canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalReceived), 420f, sumY, greenPaint)
 
         sumY += 18f
 
         canvas.drawText("Total Paid:", 320f, sumY, labelBoldPaint)
-        canvas.drawText(String.format("₹ %,.2f", totalPaid), 420f, sumY, redPaint)
+        canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalPaid), 420f, sumY, redPaint)
 
         val balanceLabel = if (isDeductionCustomer) "Total Expense:" else "Current Balance:"
         canvas.drawText(balanceLabel, 50f, sumY, labelBoldPaint)
 
-        val balanceValStr = String.format("₹ %,.2f", Math.abs(netBalance))
+        val balanceValStr = String.format(Locale.US, "₹ %,.2f", Math.abs(netBalance))
         val balancePaint = when {
             isDeductionCustomer -> redPaint
             netBalance > 0.01 -> greenPaint
@@ -762,7 +762,7 @@ object PdfReportExporter {
         canvas.drawText(monthPeriodStr, 145f, infoY, labelBoldPaint)
 
         canvas.drawText("Total Monthly Expenses:", 310f, infoY, labelBoldPaint)
-        canvas.drawText(String.format("₹ %,.2f", monthExpensesTotal), 440f, infoY, redPaint)
+        canvas.drawText(String.format(Locale.US, "₹ %,.2f", monthExpensesTotal), 440f, infoY, redPaint)
 
         infoY += 20f
         canvas.drawText("Report Generated:", 50f, infoY, labelBoldPaint)
@@ -821,7 +821,7 @@ object PdfReportExporter {
                 var lineY = currentY + 16f
                 canvas.drawText("${idx + 1}. ${exp.title}", 48f, lineY, labelBoldPaint)
                 canvas.drawText("Category: ${exp.category}", 280f, lineY, valuePaint)
-                canvas.drawText(String.format("₹ %,.2f", exp.amount), 450f, lineY, redPaint)
+                canvas.drawText(String.format(Locale.US, "₹ %,.2f", exp.amount), 450f, lineY, redPaint)
 
                 lineY += 14f
                 canvas.drawText("Date: ${dateSdf.format(Date(exp.dateTimestamp))}", 48f, lineY, valuePaint)
@@ -864,10 +864,10 @@ object PdfReportExporter {
 
         var sumY = currentY + 20f
         canvas.drawText("Overall Outstanding (You Get):", 50f, sumY, labelBoldPaint)
-        canvas.drawText(String.format("₹ %,.2f", totalYouWillReceive), 230f, sumY, greenPaint)
+        canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalYouWillReceive), 230f, sumY, greenPaint)
 
         canvas.drawText("Overall Payable (You Give):", 320f, sumY, labelBoldPaint)
-        canvas.drawText(String.format("₹ %,.2f", totalYouNeedToPay), 470f, sumY, redPaint)
+        canvas.drawText(String.format(Locale.US, "₹ %,.2f", totalYouNeedToPay), 470f, sumY, redPaint)
 
         sumY += 20f
         canvas.drawText("Total Active Customers:", 50f, sumY, labelBoldPaint)

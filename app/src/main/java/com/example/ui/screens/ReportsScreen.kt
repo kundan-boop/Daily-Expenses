@@ -29,6 +29,7 @@ import com.example.ui.theme.*
 import com.example.utils.LedgerDateFormatter
 import com.example.utils.LocalAppStrings
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -342,7 +343,7 @@ fun ReportsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val mStr = String.format("%02d", tempMonthIdx + 1)
+                        val mStr = String.format(Locale.US, "%02d", tempMonthIdx + 1)
                         selectedReportMonthYear = "$tempYear-$mStr"
                         showMonthPickerModal = false
                     },
@@ -370,7 +371,7 @@ fun SummaryRow(title: String, amount: Double, color: Color = LedgerTheme.colors.
     ) {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textSecondary)
         Text(
-            text = if (isCount) "${amount.toInt()} items" else String.format("₹ %,.2f", amount),
+            text = if (isCount) "${amount.toInt()} items" else String.format(Locale.US, "₹ %,.2f", amount),
             fontSize = 15.sp,
             fontWeight = FontWeight.ExtraBold,
             color = color

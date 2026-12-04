@@ -82,7 +82,6 @@ fun MainContainer(
     var currentScreen by remember {
         mutableStateOf<Screen>(if (userProfile.isLoggedIn) Screen.HomeDashboard else Screen.Auth)
     }
-    var lastTopLevelScreen by remember { mutableStateOf<Screen>(Screen.HomeDashboard) }
     var customerDetailReturnScreen by remember { mutableStateOf<Screen>(Screen.HomeDashboard) }
 
     var showAddCustomerDialog by remember { mutableStateOf(false) }
@@ -122,9 +121,6 @@ fun MainContainer(
     }
 
     val navigateToTopLevel: (Screen) -> Unit = { target ->
-        if (target == Screen.HomeDashboard || target == Screen.Dashboard) {
-            lastTopLevelScreen = target
-        }
         currentScreen = target
         scope.launch { drawerState.close() }
     }
@@ -153,7 +149,6 @@ fun MainContainer(
                 currentScreen is Screen.Reports)
     ) {
         currentScreen = Screen.HomeDashboard
-        lastTopLevelScreen = Screen.HomeDashboard
     }
 
     val isDrawerEnabled = userProfile.isLoggedIn &&
@@ -212,7 +207,6 @@ fun MainContainer(
                             authViewModel = authViewModel,
                             onLoginSuccess = {
                                 currentScreen = Screen.HomeDashboard
-                                lastTopLevelScreen = Screen.HomeDashboard
                             }
                         )
                     } else if (userProfile.isLocked) {
@@ -221,7 +215,6 @@ fun MainContainer(
                             onUnlocked = {
                                 if (currentScreen is Screen.Auth) {
                                     currentScreen = Screen.HomeDashboard
-                                    lastTopLevelScreen = Screen.HomeDashboard
                                 }
                             }
                         )
@@ -238,7 +231,6 @@ fun MainContainer(
                             onCompletedOrSkipped = {
                                 dailyExpenseViewModel.refreshDatabaseEmptyCheck()
                                 currentScreen = Screen.HomeDashboard
-                                lastTopLevelScreen = Screen.HomeDashboard
                             }
                         )
                     } else {
@@ -248,7 +240,6 @@ fun MainContainer(
                                     authViewModel = authViewModel,
                                     onLoginSuccess = {
                                         currentScreen = Screen.HomeDashboard
-                                        lastTopLevelScreen = Screen.HomeDashboard
                                     }
                                 )
                             }
@@ -264,11 +255,9 @@ fun MainContainer(
                                         showAddCustomerDialog = true
                                     },
                                     onOpenCustomerList = {
-                                        lastTopLevelScreen = Screen.Dashboard
                                         currentScreen = Screen.Dashboard
                                     },
                                     onCustomerClick = { customer ->
-                                        lastTopLevelScreen = Screen.HomeDashboard
                                         customerDetailReturnScreen = Screen.HomeDashboard
                                         currentScreen = Screen.CustomerDetail(customer.id)
                                     },
@@ -290,7 +279,6 @@ fun MainContainer(
                                     authViewModel = authViewModel,
                                     onCustomerClick = { customer ->
                                         dailyExpenseViewModel.clearCustomerSearchQuery()
-                                        lastTopLevelScreen = Screen.Dashboard
                                         customerDetailReturnScreen = Screen.Dashboard
                                         currentScreen = Screen.CustomerDetail(customer.id)
                                     },

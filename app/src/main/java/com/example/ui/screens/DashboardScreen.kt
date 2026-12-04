@@ -89,8 +89,6 @@ fun DashboardScreen(
         }
     }
 
-    var customerToDelete by remember { mutableStateOf<CustomerEntity?>(null) }
-
     val customerListState = rememberLazyListState()
     val topCustomerId by remember {
         derivedStateOf {
@@ -330,11 +328,11 @@ fun DashboardScreen(
                                 val formatSmartAmount = { amount: Double ->
                                     val absVal = kotlin.math.abs(amount)
                                     when {
-                                        absVal >= 10_000_000_000 -> String.format("₹%.2fB", amount / 1_000_000_000)
-                                        absVal >= 100_000_000 -> String.format("₹%.2fCr", amount / 10_000_000)
-                                        absVal >= 10_000_000 -> String.format("₹%.1fCr", amount / 10_000_000)
-                                        absVal >= 100_000 -> String.format("₹%.2fL", amount / 100_000)
-                                        else -> String.format("₹%,.0f", amount)
+                                        absVal >= 10_000_000_000 -> String.format(Locale.US, "₹%.2fB", amount / 1_000_000_000)
+                                        absVal >= 100_000_000 -> String.format(Locale.US, "₹%.2fCr", amount / 10_000_000)
+                                        absVal >= 10_000_000 -> String.format(Locale.US, "₹%.1fCr", amount / 10_000_000)
+                                        absVal >= 100_000 -> String.format(Locale.US, "₹%.2fL", amount / 100_000)
+                                        else -> String.format(Locale.US, "₹%,.0f", amount)
                                     }
                                 }
 
@@ -639,50 +637,6 @@ fun DashboardScreen(
             }
         }
     }
-
-    // Delete Customer Confirmation Dialog
-    if (customerToDelete != null) {
-        val targetCust = customerToDelete!!
-        AlertDialog(
-            onDismissRequest = { customerToDelete = null },
-            containerColor = c.card,
-            shape = RoundedCornerShape(20.dp),
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 480.dp)
-                .padding(horizontal = 16.dp),
-            title = { Text("Delete Customer?", fontWeight = FontWeight.ExtraBold, color = c.textPrimary) },
-            text = {
-                Text(
-                    text = "Are you sure you want to delete ${targetCust.name}? All transaction history for this customer will be removed.",
-                    color = c.textSecondary,
-                    fontSize = 14.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteCustomer(targetCust)
-                        customerToDelete = null
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.redDebit)
-                ) {
-                    Text(s.remove, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { customerToDelete = null },
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, c.borderStrong)
-                ) {
-                    Text(s.cancel, color = c.textSecondary, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -842,7 +796,7 @@ fun CustomerCardItem(
                     if (isDeductionCustomer) {
                         val expenseVal = if (netBalance != 0.0) Math.abs(netBalance) else summary.totalPaid
                         Text(
-                            text = String.format("₹ %,.0f", expenseVal),
+                            text = String.format(Locale.US, "₹ %,.0f", expenseVal),
                             fontSize = if (isTightWidth) 14.5.sp else 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = c.redDebit,
@@ -853,7 +807,7 @@ fun CustomerCardItem(
                         when {
                             netBalance > 0.01 -> {
                                 Text(
-                                    text = String.format("₹ %,.0f", netBalance),
+                                    text = String.format(Locale.US, "₹ %,.0f", netBalance),
                                     fontSize = if (isTightWidth) 14.5.sp else 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = c.greenPrimary,
@@ -863,7 +817,7 @@ fun CustomerCardItem(
                             }
                             netBalance < -0.01 -> {
                                 Text(
-                                    text = String.format("₹ %,.0f", Math.abs(netBalance)),
+                                    text = String.format(Locale.US, "₹ %,.0f", Math.abs(netBalance)),
                                     fontSize = if (isTightWidth) 14.5.sp else 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = c.redDebit,
